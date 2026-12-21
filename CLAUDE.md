@@ -50,7 +50,9 @@ explain it in technical interviews.
   (git-ignored); `.env.example` holds placeholders only.
 - Parameterised SQL only; never build SQL from user input by string concatenation.
 - Metadata publishing uses validated identifiers and escaped string literals only
-  (`COMMENT ON ... IS '<escaped>'`); never execute user-supplied SQL.
+  (`COMMENT ON ... IS '<escaped>'`); never execute user-supplied SQL. Use only `qualified_name` and
+  `escape_string_literal` from `datahub_ai/metadata/identifiers.py`. Databricks escapes quotes with a backslash
+  (`\'`); doubling (`''`) silently drops the quote (ADR-011).
 - Derive user identity from the authenticated session, never from a user ID sent by the frontend.
 - Never store plaintext passwords. Never expose database credentials to the frontend.
 - The RAG assistant answers only from **authorised** retrieved metadata; it cannot run SQL or modify metadata.
@@ -82,6 +84,10 @@ python -m venv .venv
 
 # Regenerate all synthetic data (deterministic)
 .\.venv\Scripts\python -m scripts.synthetic_data.generate_all --seed 42 --output-dir sample_data
+
+# Regenerate Databricks SQL / create the local mock Unity Catalog
+.\.venv\Scripts\python -m scripts.databricks.generate_sql --output-dir databricks/sql
+.\.venv\Scripts\python -m scripts.metadata.init_mock_uc [--empty] [--force]
 
 # Run tests
 .\.venv\Scripts\python -m pytest

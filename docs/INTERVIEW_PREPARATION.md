@@ -8,7 +8,8 @@ DataHub AI is a personal portfolio project: a metadata management and data gover
 Microsoft Purview. It treats Databricks Unity Catalog as the authoritative metadata source, serves metadata from
 PostgreSQL for low-latency search, routes definition changes through an approval workflow before publishing them
 back to Unity Catalog, and adds personalised dataset recommendations and a RAG-based metadata assistant.
-All data is synthetic. *(Status: Phase 0 complete — architecture, documentation and reproducible synthetic data.)*
+All data is synthetic. *(Status: Phase 0 complete; Phase 1 in review — generated Databricks SQL and a provider
+interface with a simulated, file-based Unity Catalog. No real Databricks integration yet.)*
 
 ## Phase 0 questions
 
@@ -42,10 +43,44 @@ restricted — each with expected tables/columns, reference definitions, the ask
 (answer, ask for clarification, say no answer, or refuse restricted metadata). This allows measuring retrieval
 recall, citation accuracy, hallucination on unanswerable questions and permission leakage. *(Evaluation itself is planned for Phase 8.)*
 
+## Phase 1 questions
+
+**Q6. Why put Unity Catalog access behind an interface?**
+Publishing and sync depend on `MetadataProvider` (list objects, get a table with columns, set table/column
+comments), not on Databricks. The only implementation today is a file-based mock — clearly labelled *simulated* —
+so the whole pipeline is testable offline and free. A real provider can be added later without changing callers.
+It is the same idea as reading through `spark.read.format(...)` instead of hard-coding a storage location.
+
+**Q7. How do you prevent SQL injection when publishing business definitions to Unity Catalog?**
+Two layers. Object names are validated against an allow-list regex and back-quoted; anything else is rejected, not
+cleaned. Definition text is escaped into a single string literal with Databricks rules (backslash-escape `\` and `'`).
+Tests feed injection attempts such as `'; DROP TABLE ...; --` and assert that the statement parses as exactly one
+literal. The provider never executes user-supplied SQL.
+
+**Q8. Tell me about a bug you caught before it reached production.**
+The original spec said to escape quotes by doubling them, the PostgreSQL rule. When I tested the escaping with a
+Databricks SQL parser, `'it''s'` came back as two concatenated literals — the quote would have been silently dropped
+from every published definition containing an apostrophe. I switched to backslash escaping, added a test that
+documents the pitfall, recorded it as an ADR, and added a manual check to confirm it on the real engine.
+
+**Q9. How did you test DDL without a Databricks workspace?**
+The SQL is generated from the catalog spec. Tests regenerate it and compare bytes with the committed files
+(freshness), then parse it with sqlglot's Databricks dialect to check every column name, type and NOT NULL flag
+against the spec, and that every foreign key in the sample rows resolves. I am explicit that parsing is not
+execution: the capability report lists the checks that must be run in a real workspace.
+
+**Q10. How does the mock provider stay consistent if the process crashes mid-write?**
+It writes the whole snapshot to a temporary file and swaps it in with `os.replace`, which is atomic, so readers see
+the old or the new version, never a partial file. A test simulates a failing rename and checks that the original
+file is unchanged and the temporary file is cleaned up. It also updates `last_altered` on every change, which the
+Phase 3 incremental sync will use for change detection.
+
 ## Design decisions to be able to explain
 See [DECISIONS.md](DECISIONS.md): single spec (ADR-001), determinism (ADR-002), one API + batch jobs (ADR-003),
-PostgreSQL in Docker (ADR-004), provider abstraction (ADR-005), mock LLM (ADR-006).
+PostgreSQL in Docker (ADR-004), provider abstraction (ADR-005), mock LLM (ADR-006), Databricks escaping (ADR-011),
+mock UC snapshot (ADR-012), sqlglot syntax checks (ADR-013).
 
 ## Engineering challenges and lessons learned
 - *Hidden non-determinism:* `.xlsx` files contain timestamps — reproducibility must be tested by hash, not assumed.
 - *Tests catch real bugs early:* a timestamp test found sessions spilling past the reference time on the last day.
+- *SQL dialects differ:* `''` escaping is correct in PostgreSQL but silently drops the quote in Databricks (ADR-011).

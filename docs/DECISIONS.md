@@ -56,6 +56,38 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Decision:** all users see table metadata; RESTRICTED column metadata only for Data Engineers, Data Governance
   Officers, Administrators or explicit grants. The synthetic activity and RAG evaluation data follow this assumption.
 
-## ADR-010 Python 3.14 project venv — Accepted with risk (Phase 0)
-- **Decision:** use the installed Python 3.14 in a project venv; verify PySpark and ML libraries in Phase 1/8 and
+## ADR-010 Python 3.14 project venv — Accepted with risk (Phase 0, updated Phase 1)
+- **Decision:** use the installed Python 3.14 in a project venv; verify PySpark and ML libraries in Phase 2/8 and
   fall back to Python 3.12 if needed (requires developer approval to install).
+- **Phase 1 update:** PySpark verification moved from Phase 1 to Phase 2. Phase 1 (SQL generation, mock provider)
+  is pure Python and does not need Spark, so installing a ~300 MB dependency now would add risk without benefit.
+
+## ADR-011 Backslash escaping for Databricks string literals — Accepted (Phase 1)
+- **Context:** the Phase 0 validation-case description said quotes are escaped by doubling (`'` → `''`), the
+  standard-SQL/PostgreSQL rule. Parsing with the sqlglot Databricks dialect showed `'it''s'` is read as two adjacent
+  literals and concatenated to `its`: the quote is silently lost (Spark SQL concatenates adjacent string literals).
+- **Decision:** `escape_string_literal` escapes `\` → `\\`, `'` → `\'`, and newline/CR/tab as `\n`/`\r`/`\t`.
+  Identifiers are never escaped: they are validated against `^[a-z_][a-z0-9_]*$` and back-quoted.
+  The Phase 0 validation-case description was corrected and `sample_data/` regenerated.
+- **Alternatives:** `''` doubling (wrong on Databricks); parameter markers in the Statement Execution API (DDL such as
+  `COMMENT ON` does not accept parameters for the comment text, so escaping is still needed — to confirm in Phase 2).
+- **Consequences:** tests prove every tricky input parses as exactly one literal; the behaviour on the real engine is
+  check C7 in [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md). PostgreSQL (Phase 3) uses parameterised
+  queries instead, so this rule applies to Databricks SQL only.
+
+## ADR-012 Mock Unity Catalog as a JSON snapshot seeded with baseline comments — Accepted (Phase 1)
+- **Decision:** the mock provider stores one JSON file in git-ignored `local_data/mock_uc/`, re-read on every call and
+  written atomically (temp file + `os.replace`). By default it is seeded with the spec definitions as comments — the
+  baseline that `expected_results.json` assumes; `--empty` seeds a no-comment state like a freshly created workspace.
+  The real Databricks scripts create tables **without** comments; the first governed publish fills them.
+- **Alternatives:** SQLite (more realistic queries, but more code and a schema to maintain); in-memory only (state
+  would not survive between the publisher and sync processes).
+- **Consequences:** simple and inspectable; not safe for concurrent writers (acceptable for a single-user dev
+  simulation). Mock and real workspace start from different comment states; this is documented, not hidden.
+
+## ADR-013 sqlglot for offline SQL syntax checks — Accepted (Phase 1)
+- **Decision:** add `sqlglot` (pure Python, MIT, no dependencies) as a pinned dev dependency to parse generated SQL
+  with its Databricks dialect in tests.
+- **Consequences:** tests check structure (columns, types, NOT NULL, foreign keys in sample rows), not only strings.
+  sqlglot is not Databricks: it cannot parse `CREATE CATALOG` (kept as a generic command) and parsing success does not
+  prove execution success — that is the capability report's job.

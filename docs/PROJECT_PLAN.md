@@ -21,12 +21,23 @@ Each phase ends with a completion report and requires explicit approval before t
 |---|---|---|
 | 0.1 | Inspect environment (read-only) | Done |
 | 0.2 | Confirm requirements and decisions | Done (all recommendations accepted) |
-| 0.3 | `git init`, `.gitignore`, `.gitattributes`, `.env.example` | Done (not committed) |
+| 0.3 | `git init`, `.gitignore`, `.gitattributes`, `.env.example` | Done |
 | 0.4 | Python venv + pinned `requirements-dev.txt` | Done |
 | 0.5 | CLAUDE.md, README.md, docs | Done |
 | 0.6 | `catalog_spec.py` + generators for datasets A–F | Done |
 | 0.7 | Data quality tests | Done — 35/35 passing |
-| 0.8 | Review and first commit | Waiting for approval |
+| 0.8 | Review and first commit | Done (`8c897b2`) |
+
+## Phase 1 task list
+
+| # | Task | Status |
+|---|---|---|
+| 1.1 | Identifier validation, quoting and string-literal escaping (`datahub_ai/metadata/identifiers.py`) | Done — 30 tests |
+| 1.2 | Databricks SQL generator + generated `databricks/sql/` (catalog, schemas, tables, sample rows, verify) | Done — 12 tests (structure + sqlglot parsing); **not yet run on Databricks** |
+| 1.3 | `MetadataProvider` interface + **[Simulated]** mock provider + `init_mock_uc` CLI | Done — 29 tests |
+| 1.4 | Capability report (`docs/DATABRICKS_CAPABILITIES.md`) | Checklist written; **checks C1–C10 pending (manual, developer)** |
+| 1.5 | Fix Phase 0 escaping description (ADR-011), regenerate `sample_data/` | Done |
+| 1.6 | Review and commit | Waiting for approval |
 
 ## Milestones
 

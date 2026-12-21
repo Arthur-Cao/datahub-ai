@@ -169,7 +169,9 @@ def build_cases() -> list[Case]:
     # ---- valid: single quotes
     c = Case("valid_single_quotes.xlsx", ["single_quotes", "modified_comments"],
              "Definitions contain single quotes. They are valid; the publisher must escape them "
-             "(' becomes '') before building COMMENT statements.")
+             "with a backslash (' becomes \\', and \\ becomes \\\\) before building COMMENT statements. "
+             "Doubling the quote ('') is wrong in Databricks SQL: adjacent literals are concatenated "
+             "and the quote is silently lost.")
     c.table(t_row("sales", "refund_history", business_definition=(
         "History of each customer's refund requests, including reason, amount and the refund's status.")),
         change="MODIFIED")

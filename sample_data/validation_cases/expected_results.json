@@ -147,7 +147,7 @@
         "single_quotes",
         "modified_comments"
       ],
-      "description": "Definitions contain single quotes. They are valid; the publisher must escape them (' becomes '') before building COMMENT statements.",
+      "description": "Definitions contain single quotes. They are valid; the publisher must escape them with a backslash (' becomes \\', and \\ becomes \\\\) before building COMMENT statements. Doubling the quote ('') is wrong in Databricks SQL: adjacent literals are concatenated and the quote is silently lost.",
       "expected_valid": true,
       "expected_errors": [],
       "expected_changes": [

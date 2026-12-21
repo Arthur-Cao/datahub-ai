@@ -14,8 +14,8 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 
 | Phase | Scope | Status |
 |---|---|---|
-| 0 | Planning, documentation, synthetic data | **In review** |
-| 1 | Unity Catalog setup (Databricks SQL, mock provider) | Planned |
+| 0 | Planning, documentation, synthetic data | Complete |
+| 1 | Unity Catalog setup (Databricks SQL, mock provider) | **In review** — mock provider is Simulated; Databricks checks pending |
 | 2 | Data dictionary ingestion, validation, publishing | Planned |
 | 3 | PostgreSQL schema and metadata synchronisation | Planned |
 | 4 | React frontend + Node.js REST API, metadata browsing | Planned |
@@ -66,17 +66,27 @@ python -m venv .venv
 # Regenerate the synthetic datasets (deterministic, seed 42)
 .\.venv\Scripts\python -m scripts.synthetic_data.generate_all --seed 42 --output-dir sample_data
 
-# Run the data quality tests
+# Regenerate the Databricks SQL scripts (deterministic)
+.\.venv\Scripts\python -m scripts.databricks.generate_sql --output-dir databricks/sql
+
+# Create the local [Simulated] Unity Catalog (local_data/mock_uc/, git-ignored)
+.\.venv\Scripts\python -m scripts.metadata.init_mock_uc
+
+# Run all tests
 .\.venv\Scripts\python -m pytest
 ```
 
 ## Repository layout (current)
 
 ```
+datahub_ai/metadata/      MetadataProvider interface, mock (Simulated) Unity Catalog, identifier/escaping helpers
 scripts/synthetic_data/   Synthetic data generators (catalog_spec.py is the single source of truth)
+scripts/databricks/       Databricks SQL generator
+scripts/metadata/         Mock Unity Catalog initialisation
+databricks/sql/           Generated Databricks SQL (run manually in a workspace)
 sample_data/              Generated datasets: data dictionary, users, activity, approvals,
                           validation cases, RAG evaluation set
-tests/data/               Data quality and reproducibility tests
+tests/                    data/ (datasets), databricks/ (generated SQL), metadata/ (provider + helpers)
 docs/                     Requirements, architecture, plan, progress, decisions, learning notes, interview prep
 ```
 
@@ -98,4 +108,5 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 
 - [Requirements](docs/REQUIREMENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Project plan](docs/PROJECT_PLAN.md)
 - [Progress](docs/PROGRESS.md) · [Decisions](docs/DECISIONS.md) · [Synthetic data](docs/SYNTHETIC_DATA.md)
+- [Databricks capability report](docs/DATABRICKS_CAPABILITIES.md)
 - [Learning notes](docs/LEARNING_NOTES.md) · [Interview preparation](docs/INTERVIEW_PREPARATION.md)

@@ -1,7 +1,9 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. At the end of Phase 0 everything
-> below is **[Planned]** except the synthetic data generators.
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 1: synthetic data generators,
+> the Databricks SQL generator and the `MetadataProvider` interface are implemented; the only provider is the
+> **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
+> (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
 ## 1. System context
 
@@ -46,8 +48,11 @@ flowchart LR
 | Component | Language | Responsibility | Runs as |
 |---|---|---|---|
 | Synthetic data generators **[Implemented]** | Python | Deterministic fictional datasets from one catalog spec | CLI |
-| Databricks SQL scripts **[Planned, Phase 1]** | SQL | Create `ecommerce_dev` catalog, schemas, Delta tables (no comments) | Databricks SQL |
-| `MetadataProvider` **[Planned, Phase 1]** | Python | Interface: list objects, read comments, set comments. Mock implementation first | Library |
+| Databricks SQL generator **[Implemented]** · execution **[Not yet run]** | Python → SQL | `scripts/databricks/generate_sql.py` writes `databricks/sql/` from the spec: catalog, schemas, Delta tables (no comments), sample rows, verification queries | CLI; scripts run manually in Databricks |
+| Identifier/escaping helpers **[Implemented]** | Python | `datahub_ai/metadata/identifiers.py`: allow-list validation, backtick quoting, backslash escaping of string literals | Library |
+| `MetadataProvider` **[Implemented]** | Python | `datahub_ai/metadata/provider.py`: list catalogs/schemas/tables, get table with columns, set table/column comment | Library |
+| Mock UC provider **[Simulated]** | Python | `datahub_ai/metadata/mock_provider.py`: JSON snapshot in `local_data/mock_uc/`, atomic writes, `last_altered` tracking; seeded by `scripts/metadata/init_mock_uc.py` | Library |
+| Databricks provider **[Planned]** | Python | Same interface over the SQL Statement Execution API, after the capability checks pass | Library |
 | Ingestion/validation **[Planned, Phase 2]** | Python (Pandas) | Validate Excel dictionary, compute change preview | Library + CLI, later called by the API |
 | Publishing pipeline **[Planned, Phase 2/5]** | Python (PySpark where available) | Apply approved definitions via `COMMENT ON`, idempotent, retry, logging | Batch job |
 | Sync pipeline **[Planned, Phase 3]** | Python | UC → PostgreSQL full/incremental sync, reconciliation, deletion safeguard | Batch job |
