@@ -37,7 +37,19 @@ Each phase ends with a completion report and requires explicit approval before t
 | 1.3 | `MetadataProvider` interface + **[Simulated]** mock provider + `init_mock_uc` CLI | Done — 29 tests |
 | 1.4 | Capability report (`docs/DATABRICKS_CAPABILITIES.md`) | Checklist written; **checks C1–C10 pending (manual, developer)** |
 | 1.5 | Fix Phase 0 escaping description (ADR-011), regenerate `sample_data/` | Done |
-| 1.6 | Review and commit | Waiting for approval |
+| 1.6 | Review and commit | Done (`54c2bce`) |
+
+## Phase 2 task list
+
+| # | Task | Status |
+|---|---|---|
+| 2.1 | Excel reader with Excel row numbers, size/row limits (`datahub_ai/ingestion/reader.py`) | Done |
+| 2.2 | Validator + data types + change preview (`validator.py`, `data_types.py`) | Done — 13/13 validation cases match `expected_results.json` |
+| 2.3 | Comment SQL rendering (`datahub_ai/metadata/comment_sql.py`) | Done — every valid-case definition parses as one literal |
+| 2.4 | Publisher: skip-unchanged, conflict detection, retries, per-object results, run log | Done on the **[Simulated]** provider |
+| 2.5 | CLI `python -m datahub_ai validate|publish` (dry run by default, `--json`, UTF-8 output) | Done |
+| 2.6 | Publishing on a real Databricks workspace | **Not authorised / not run** — needs capability checks C1–C10 and a Databricks provider |
+| 2.7 | Review and commit | Waiting for approval |
 
 ## Milestones
 

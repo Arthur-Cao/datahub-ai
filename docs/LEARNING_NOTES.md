@@ -64,3 +64,38 @@ with the committed files, so the spec and the SQL can never drift apart unnotice
 sqlglot parses the generated SQL with a Databricks dialect, so tests can check structure (column names, types,
 NOT NULL, foreign key values) rather than strings. It does not prove the statements run in Databricks: permissions,
 Free Edition limits and engine behaviour are verified separately and manually.
+
+## Phase 2
+
+### Test cases first, code second
+The 13 validation files and `expected_results.json` were written in Phase 0, before any validator existed. One
+parametrised test runs every case and compares errors as a multiset (`collections.Counter`), so order does not matter
+but every missing or extra error fails. Analogy: writing the DLT expectations before the pipeline.
+
+### Validation order matters
+Required fields → identifier format → enumerations/types → duplicates → existence → type mismatch → change
+preview. Later checks are skipped when earlier ones make them meaningless (no existence check for an invalid name;
+only the first missing level is reported). This keeps error lists short and actionable for business users.
+
+### Idempotency
+Running the same operation twice gives the same end state. The publisher re-reads the current comment and skips the
+write if it already matches, so a failed run can simply be re-run. Analogy: `MERGE` instead of `INSERT` in a pipeline.
+
+### Optimistic concurrency (CONFLICT)
+The preview records the comment it saw. Just before writing, the publisher checks that the comment has not changed;
+if it has, it refuses (CONFLICT) instead of overwriting someone else's edit. No locks are held — the check happens at
+write time. Same idea as Delta Lake's optimistic concurrency control on concurrent writes.
+
+### Retries: transient vs permanent errors
+Only errors that can disappear on their own (timeouts, throttling, a warehouse starting) are retried, with
+exponential backoff (0.5 s, 1 s, ...). Permanent errors (object not found, no permission) fail immediately —
+retrying them wastes time and hides the real problem. The sleep function is injected so tests run instantly.
+
+### Dependency injection for testability
+`Publisher(provider, sleep=..., clock=...)` receives its collaborators instead of creating them. Tests pass a fake
+provider that fails twice, a sleep that records delays, and a fixed clock — no real waiting, no randomness.
+
+### Text encoding across process boundaries
+Python on Windows writes to a pipe using the system code page unless told otherwise. If that is cp1252, printing
+`中文` crashes. The CLI forces UTF-8 so the Node API (Phase 4) can always decode the output. Lesson: whenever two
+programs exchange text, agree on the encoding explicitly.

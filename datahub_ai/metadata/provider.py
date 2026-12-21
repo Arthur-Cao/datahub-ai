@@ -23,6 +23,10 @@ class MetadataProviderError(Exception):
     """Base class for provider errors."""
 
 
+class TransientProviderError(MetadataProviderError):
+    """A temporary failure (timeout, throttling, warehouse starting) that is safe to retry."""
+
+
 class ObjectNotFoundError(MetadataProviderError):
     """The requested catalog, schema, table or column does not exist."""
 

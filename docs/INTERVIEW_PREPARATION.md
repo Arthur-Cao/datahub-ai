@@ -8,8 +8,8 @@ DataHub AI is a personal portfolio project: a metadata management and data gover
 Microsoft Purview. It treats Databricks Unity Catalog as the authoritative metadata source, serves metadata from
 PostgreSQL for low-latency search, routes definition changes through an approval workflow before publishing them
 back to Unity Catalog, and adds personalised dataset recommendations and a RAG-based metadata assistant.
-All data is synthetic. *(Status: Phase 0 complete; Phase 1 in review — generated Databricks SQL and a provider
-interface with a simulated, file-based Unity Catalog. No real Databricks integration yet.)*
+All data is synthetic. *(Status: Phases 0–1 complete; Phase 2 in review — Excel validation and an idempotent
+publisher, running against a simulated, file-based Unity Catalog. No real Databricks integration yet.)*
 
 ## Phase 0 questions
 
@@ -75,12 +75,44 @@ the old or the new version, never a partial file. A test simulates a failing ren
 file is unchanged and the temporary file is cleaned up. It also updates `last_altered` on every change, which the
 Phase 3 incremental sync will use for change detection.
 
+## Phase 2 questions
+
+**Q11. How does the data dictionary validator work, and how do you know it is correct?**
+It reads the Excel file with openpyxl (not pandas, to keep raw values and Excel row numbers), then checks each row
+in a fixed order: required fields, identifier format, allowed values and data types, duplicates, existence in Unity
+Catalog through the provider, and declared versus actual type. Correctness is defined by 13 test files and an
+expected-results manifest written before the code; the validator reproduces every expected error (sheet, row,
+field, code) and every change type exactly.
+
+**Q12. What happens if the publisher fails halfway through?**
+Each object is published independently and gets its own status, because Unity Catalog has no multi-object
+transaction. The publisher is idempotent — it re-reads the current comment and skips objects that already have the
+new text — so the fix is to simply re-run it. A test simulates an outage on one object, then re-runs: the missing
+object is published and the rest are skipped.
+
+**Q13. How do you avoid overwriting someone else's change?**
+Optimistic concurrency. The change preview stores the comment it saw; immediately before writing, the publisher
+compares it with the current comment. If someone changed it in between, the item is marked CONFLICT and left
+untouched, and the user must re-validate. No locks are needed for this.
+
+**Q14. How do you handle transient failures such as a Databricks warehouse starting up?**
+Only errors classified as transient are retried, up to three attempts with exponential backoff. Permanent errors,
+such as a missing column or a permission error, fail immediately. The sleep function is injected, so the tests verify
+the exact delays (0.5 s, 1 s) without waiting.
+
+**Q15. How will the Node.js backend use the Python validator?**
+Through a CLI contract: `python -m datahub_ai validate|publish --json`, with documented exit codes. A real bug was
+found here before integration: on Windows, Python writes to a pipe in the system code page, so non-ASCII definitions
+could crash it. The CLI now forces UTF-8 output, and a test runs it with a forced cp1252 encoding.
+
 ## Design decisions to be able to explain
 See [DECISIONS.md](DECISIONS.md): single spec (ADR-001), determinism (ADR-002), one API + batch jobs (ADR-003),
 PostgreSQL in Docker (ADR-004), provider abstraction (ADR-005), mock LLM (ADR-006), Databricks escaping (ADR-011),
-mock UC snapshot (ADR-012), sqlglot syntax checks (ADR-013).
+mock UC snapshot (ADR-012), sqlglot syntax checks (ADR-013), openpyxl reader (ADR-014), publisher semantics
+(ADR-015), column comment syntax (ADR-016), CLI as integration boundary with UTF-8 output (ADR-017).
 
 ## Engineering challenges and lessons learned
 - *Hidden non-determinism:* `.xlsx` files contain timestamps — reproducibility must be tested by hash, not assumed.
 - *Tests catch real bugs early:* a timestamp test found sessions spilling past the reference time on the last day.
 - *SQL dialects differ:* `''` escaping is correct in PostgreSQL but silently drops the quote in Databricks (ADR-011).
+- *Encodings at process boundaries:* a cp1252 pipe would crash on `中文`; found by testing before the integration existed.

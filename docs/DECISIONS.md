@@ -61,6 +61,9 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   fall back to Python 3.12 if needed (requires developer approval to install).
 - **Phase 1 update:** PySpark verification moved from Phase 1 to Phase 2. Phase 1 (SQL generation, mock provider)
   is pure Python and does not need Spark, so installing a ~300 MB dependency now would add risk without benefit.
+- **Phase 2 update:** the publisher does not need Spark either: it calls `MetadataProvider`, and a real Databricks
+  provider would use the SQL Statement Execution API over HTTP. PySpark is verified only in the phase that first
+  needs it (if any); the "PySpark where available" note for publishing is dropped.
 
 ## ADR-011 Backslash escaping for Databricks string literals — Accepted (Phase 1)
 - **Context:** the Phase 0 validation-case description said quotes are escaped by doubling (`'` → `''`), the
@@ -91,3 +94,36 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Consequences:** tests check structure (columns, types, NOT NULL, foreign keys in sample rows), not only strings.
   sqlglot is not Databricks: it cannot parse `CREATE CATALOG` (kept as a generic command) and parsing success does not
   prove execution success — that is the capability report's job.
+
+## ADR-014 Read the Excel dictionary with openpyxl, not pandas — Accepted (Phase 2)
+- **Context:** every validation error must name the Excel row; values such as `NO`, blanks and numbers must reach
+  the validator exactly as typed.
+- **Decision:** `openpyxl` in read-only mode; every cell becomes text or `None` without type guessing; blank rows are
+  skipped while row numbers are preserved. Limits: 5 MB per file, 10,000 rows per sheet; unreadable files produce one
+  `INVALID_FILE` error (a 15th code, file-level, not part of the Phase 0 cases).
+- **Alternatives:** `pandas.read_excel` (type inference, NaN handling and row-number arithmetic add hidden rules).
+- **Consequences:** no new dependency; the validator reproduces `expected_results.json` exactly (13/13 cases).
+
+## ADR-015 Publisher semantics: idempotent, conflict-aware, per-object — Accepted (Phase 2)
+- **Decision:** for each MODIFIED change the publisher re-reads the current comment: equal to the new text →
+  `SKIPPED_UNCHANGED`; different from the comment seen at preview time → `CONFLICT` (never overwrite); otherwise write
+  → `PUBLISHED`. `TransientProviderError` is retried with exponential backoff (3 attempts); other errors fail the
+  item at once. Items are independent because Unity Catalog has no multi-object transaction; a re-run completes
+  what is left. Each run appends one JSON line (objects and outcomes, no comment text) to `local_data/logs/`.
+- **Alternatives:** blind overwrite (loses concurrent edits); all-or-nothing (impossible without UC transactions).
+- **Consequences:** safe re-runs and concurrent-edit protection (optimistic concurrency). Until Phase 5,
+  `publish --apply` is a development shortcut on the mock provider that stands in for an approved request.
+
+## ADR-016 Column comments via `ALTER TABLE … ALTER COLUMN … COMMENT` — Accepted (Phase 2)
+- **Decision:** table comments use `COMMENT ON TABLE … IS …`; column comments use
+  `ALTER TABLE … ALTER COLUMN … COMMENT …`, the long-standing Databricks form. `COMMENT ON COLUMN` is newer and
+  runtime-dependent, so it is only an optional capability check (C6).
+- **Consequences:** both forms parse with sqlglot; real execution is confirmed by capability check C6.
+
+## ADR-017 The Python CLI is the integration boundary and always writes UTF-8 — Accepted (Phase 2)
+- **Decision:** `python -m datahub_ai validate|publish` with `--json` output and exit codes (0 ok, 1 validation or
+  publish problems, 2 configuration). stdout/stderr are forced to UTF-8.
+- **Context:** the Node API (Phase 4) will call the CLI through a pipe (ADR-003). On Windows, Python 3.14 writes
+  to a pipe in the locale code page; with cp1252, definitions containing `≥` or `中文` raise `UnicodeEncodeError`
+  (reproduced with `PYTHONIOENCODING=cp1252`).
+- **Consequences:** callers always decode UTF-8; a test forces cp1252 and checks the output.

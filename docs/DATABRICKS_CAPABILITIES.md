@@ -45,8 +45,12 @@ Set `UC_CATALOG_NAME=workspace` in `.env` for later phases. Note that the synthe
 Run in the SQL editor **after** C3. It changes one comment on one fictional table, then removes it again.
 
 ```sql
+-- The exact statement forms the publisher generates (datahub_ai/metadata/comment_sql.py):
 COMMENT ON TABLE `ecommerce_dev`.`sales`.`customer_order` IS 'capability check: it\'s ok';
-COMMENT ON COLUMN `ecommerce_dev`.`sales`.`customer_order`.`order_amount` IS 'capability check: PO\\2026';
+ALTER TABLE `ecommerce_dev`.`sales`.`customer_order` ALTER COLUMN `order_amount` COMMENT 'capability check: PO\\2026';
+
+-- Optional: newer runtimes also accept this form (not used by the publisher)
+-- COMMENT ON COLUMN `ecommerce_dev`.`sales`.`customer_order`.`order_amount` IS 'x';
 
 SELECT comment FROM `ecommerce_dev`.`information_schema`.`tables`
 WHERE table_schema = 'sales' AND table_name = 'customer_order';
@@ -61,7 +65,7 @@ SELECT 'it\'s' AS backslash_escaped, 'it''s' AS doubled_quote;
 
 -- Clean up: restore "no comment"
 COMMENT ON TABLE `ecommerce_dev`.`sales`.`customer_order` IS NULL;
-COMMENT ON COLUMN `ecommerce_dev`.`sales`.`customer_order`.`order_amount` IS NULL;
+ALTER TABLE `ecommerce_dev`.`sales`.`customer_order` ALTER COLUMN `order_amount` COMMENT '';
 ```
 
 C7 matters for security and correctness: the publisher escapes with backslashes

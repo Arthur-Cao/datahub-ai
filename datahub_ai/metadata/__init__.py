@@ -8,10 +8,10 @@ from .identifiers import (InvalidIdentifierError, escape_string_literal, normali
                           quote_identifier, qualified_name, validate_identifier)
 from .mock_provider import MockMetadataProvider
 from .models import ColumnMetadata, TableMetadata
-from .provider import MetadataProvider, MetadataProviderError, ObjectNotFoundError
+from .provider import MetadataProvider, MetadataProviderError, ObjectNotFoundError, TransientProviderError
 
 __all__ = [
     "ColumnMetadata", "InvalidIdentifierError", "MetadataProvider", "MetadataProviderError",
-    "MockMetadataProvider", "ObjectNotFoundError", "TableMetadata", "escape_string_literal",
+    "MockMetadataProvider", "ObjectNotFoundError", "TableMetadata", "TransientProviderError", "escape_string_literal",
     "normalize_identifier", "qualified_name", "quote_identifier", "validate_identifier",
 ]

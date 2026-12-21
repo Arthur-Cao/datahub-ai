@@ -89,6 +89,10 @@ python -m venv .venv
 .\.venv\Scripts\python -m scripts.databricks.generate_sql --output-dir databricks/sql
 .\.venv\Scripts\python -m scripts.metadata.init_mock_uc [--empty] [--force]
 
+# Validate / publish a data dictionary (publish is a dry run unless --apply; mock provider only)
+.\.venv\Scripts\python -m datahub_ai validate <file.xlsx> [--json]
+.\.venv\Scripts\python -m datahub_ai publish <file.xlsx> [--apply] [--json]
+
 # Run tests
 .\.venv\Scripts\python -m pytest
 ```

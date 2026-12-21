@@ -1,8 +1,8 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 1: synthetic data generators,
-> the Databricks SQL generator and the `MetadataProvider` interface are implemented; the only provider is the
-> **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 2: synthetic data generators,
+> the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator and the publisher are
+> implemented; the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
 > (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
 ## 1. System context
@@ -53,8 +53,8 @@ flowchart LR
 | `MetadataProvider` **[Implemented]** | Python | `datahub_ai/metadata/provider.py`: list catalogs/schemas/tables, get table with columns, set table/column comment | Library |
 | Mock UC provider **[Simulated]** | Python | `datahub_ai/metadata/mock_provider.py`: JSON snapshot in `local_data/mock_uc/`, atomic writes, `last_altered` tracking; seeded by `scripts/metadata/init_mock_uc.py` | Library |
 | Databricks provider **[Planned]** | Python | Same interface over the SQL Statement Execution API, after the capability checks pass | Library |
-| Ingestion/validation **[Planned, Phase 2]** | Python (Pandas) | Validate Excel dictionary, compute change preview | Library + CLI, later called by the API |
-| Publishing pipeline **[Planned, Phase 2/5]** | Python (PySpark where available) | Apply approved definitions via `COMMENT ON`, idempotent, retry, logging | Batch job |
+| Ingestion/validation **[Implemented]** | Python (openpyxl) | `datahub_ai/ingestion/`: read the Excel dictionary with Excel row numbers, validate (14 error codes), compute the MODIFIED/UNCHANGED change preview via `MetadataProvider` | Library + CLI (`python -m datahub_ai validate`), later called by the API |
+| Publishing pipeline **[Implemented]** on the **[Simulated]** provider | Python | `datahub_ai/publishing/`: re-check current comment, skip unchanged (idempotent), detect conflicts, retry transient errors, JSON-lines run log; renders the equivalent Databricks SQL. Approval gate **[Planned, Phase 5]** | Library + CLI (`python -m datahub_ai publish [--apply]`) |
 | Sync pipeline **[Planned, Phase 3]** | Python | UC → PostgreSQL full/incremental sync, reconciliation, deletion safeguard | Batch job |
 | REST API **[Planned, Phase 4+]** | TypeScript (Express) | Catalog, search, workflow, auth, activity, recommendations, assistant endpoints | Node.js service |
 | Frontend **[Planned, Phase 4+]** | TypeScript (React) | Catalog UI, upload, approvals, dashboard, assistant chat | Static SPA (Vite) |

@@ -15,8 +15,8 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | Phase | Scope | Status |
 |---|---|---|
 | 0 | Planning, documentation, synthetic data | Complete |
-| 1 | Unity Catalog setup (Databricks SQL, mock provider) | **In review** — mock provider is Simulated; Databricks checks pending |
-| 2 | Data dictionary ingestion, validation, publishing | Planned |
+| 1 | Unity Catalog setup (Databricks SQL, mock provider) | Complete — mock provider is Simulated; Databricks checks pending |
+| 2 | Data dictionary ingestion, validation, publishing | **In review** — publishing runs on the Simulated provider only |
 | 3 | PostgreSQL schema and metadata synchronisation | Planned |
 | 4 | React frontend + Node.js REST API, metadata browsing | Planned |
 | 5 | Authentication, approval workflow, audit | Planned |
@@ -72,21 +72,34 @@ python -m venv .venv
 # Create the local [Simulated] Unity Catalog (local_data/mock_uc/, git-ignored)
 .\.venv\Scripts\python -m scripts.metadata.init_mock_uc
 
+# Validate a data dictionary and preview changes against the mock Unity Catalog
+.\.venv\Scripts\python -m datahub_ai validate sample_data\validation_cases\valid_single_quotes.xlsx
+
+# Publish: dry run (shows the Databricks SQL), then apply to the mock
+.\.venv\Scripts\python -m datahub_ai publish sample_data\validation_cases\valid_single_quotes.xlsx
+.\.venv\Scripts\python -m datahub_ai publish sample_data\validation_cases\valid_single_quotes.xlsx --apply
+
 # Run all tests
 .\.venv\Scripts\python -m pytest
 ```
 
+`publish --apply` writes only to the local **simulated** Unity Catalog and stands in for an approved change request
+until the approval workflow exists (Phase 5).
+
 ## Repository layout (current)
 
 ```
-datahub_ai/metadata/      MetadataProvider interface, mock (Simulated) Unity Catalog, identifier/escaping helpers
+datahub_ai/metadata/      MetadataProvider interface, mock (Simulated) Unity Catalog, identifier/escaping, comment SQL
+datahub_ai/ingestion/     Excel data dictionary reader and validator (change preview)
+datahub_ai/publishing/    Publisher (idempotent, conflict-aware, retries, run log)
+datahub_ai/cli.py         python -m datahub_ai validate | publish
 scripts/synthetic_data/   Synthetic data generators (catalog_spec.py is the single source of truth)
 scripts/databricks/       Databricks SQL generator
 scripts/metadata/         Mock Unity Catalog initialisation
 databricks/sql/           Generated Databricks SQL (run manually in a workspace)
 sample_data/              Generated datasets: data dictionary, users, activity, approvals,
                           validation cases, RAG evaluation set
-tests/                    data/ (datasets), databricks/ (generated SQL), metadata/ (provider + helpers)
+tests/                    data/, databricks/, metadata/, ingestion/, publishing/, test_cli.py
 docs/                     Requirements, architecture, plan, progress, decisions, learning notes, interview prep
 ```
 
