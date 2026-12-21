@@ -63,6 +63,11 @@ class Change:
     new_comment: str
     current_comment: str | None
     change_type: ChangeType
+    # Business attributes from the same row (stored as governed definitions, Phase 3).
+    business_name: str | None = None
+    sensitivity: str | None = None
+    data_domain: str | None = None      # tables only
+    data_owner: str | None = None       # tables only
 
     @property
     def full_name(self) -> str:
@@ -209,6 +214,10 @@ def _validate_sheet(sheet: SheetData, is_columns: bool, lookup: _CatalogLookup,
                 catalog=catalog, schema=schema, table=table, column=column_name,
                 new_comment=definition, current_comment=current,
                 change_type="UNCHANGED" if definition == current else "MODIFIED",
+                business_name=values["business_name"].strip(),
+                sensitivity=values["sensitivity_classification"].strip().upper(),
+                data_domain=None if is_columns else values["data_domain"].strip(),
+                data_owner=None if is_columns else values["data_owner"].strip(),
             ))
     return changes
 

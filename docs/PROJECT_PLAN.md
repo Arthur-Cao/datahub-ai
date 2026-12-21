@@ -7,7 +7,7 @@ Each phase ends with a completion report and requires explicit approval before t
 | **0** Planning & synthetic data | Foundations | Environment check; requirements; architecture; docs; Git; reproducible datasets A–F; data tests | — | Datasets A–F generated deterministically; 35 data tests pass; docs complete; nothing committed without approval |
 | **1** Unity Catalog setup | UC structure exists | Generate Databricks SQL (catalog, schemas, Delta tables without comments, few sample rows) from `catalog_spec`; verify Free Edition capabilities (warehouse, API/PAT, `COMMENT ON` permission, networking); define `MetadataProvider`; implement mock provider | 0 | SQL scripts generated from spec and tested; capability report written; mock provider passes unit tests; real vs simulated clearly documented |
 | **2** Ingestion & publishing | Validate and publish definitions | Excel validator (all error codes in `expected_results.json`); change preview; publisher with identifier validation, escaping, skip-unchanged, retries, logs, idempotency | 1 | Validator passes every validation case; publisher idempotent and escaping-safe on mock provider (and on Databricks if authorised) |
-| **3** PostgreSQL & sync | Serving layer | Docker Compose for PostgreSQL + pgvector; migrations; full + incremental sync with hashing; soft delete; mass-deletion guard; sync run log | 1 | Migrations apply from scratch; full + incremental sync tests pass; deletion guard tested |
+| **3** PostgreSQL & sync | Serving layer | Docker Compose for PostgreSQL + pgvector; migrations; governed definitions (master); UC structure sync (full + incremental, hashing, soft delete, mass-deletion guard, run log); reconciliation | 1, 2 | Migrations apply from scratch; full + incremental sync tests pass; deletion guard tested; sync never overwrites definitions (tested) |
 | **4** Full-stack app | Browse & search | Express + TypeScript API; React + Vite + Tailwind UI; catalog browse/search/filter/pagination; indexes | 3 | API integration tests pass; search p95 < 300 ms locally; UI shows catalog and details |
 | **5** Governance workflow | Controlled change | Auth (hashed passwords, JWT/session); RBAC; workflow state machine with transactions + concurrency control; approval → publish; audit | 2, 4 | Unauthorised approval impossible (tested); concurrent approvals safe (tested); full audit trail |
 | **6** Behaviour tracking | Activity data | Tracking API; recently viewed; popular datasets; load synthetic activity | 4, 5 | Events stored with session-derived identity; recent/popular endpoints tested |
@@ -49,7 +49,22 @@ Each phase ends with a completion report and requires explicit approval before t
 | 2.4 | Publisher: skip-unchanged, conflict detection, retries, per-object results, run log | Done on the **[Simulated]** provider |
 | 2.5 | CLI `python -m datahub_ai validate|publish` (dry run by default, `--json`, UTF-8 output) | Done |
 | 2.6 | Publishing on a real Databricks workspace | **Not authorised / not run** — needs capability checks C1–C10 and a Databricks provider |
-| 2.7 | Review and commit | Waiting for approval |
+| 2.7 | Review and commit | Done (`6defd76`) |
+
+## Phase 3 task list
+
+Scope change agreed at the start of the phase (ADR-018): governed definitions are mastered in DataHub; the sync
+copies UC **structure** and reconciles it with the definitions instead of treating UC comments as the source.
+
+| # | Task | Status |
+|---|---|---|
+| 3.1 | Docker Compose: PostgreSQL 17 + pgvector, loopback only, `.env` credentials | Done (ADR-021) |
+| 3.2 | Migration runner + migrations 001–005 | Done — from scratch, no-op re-run, tamper and rollback tested |
+| 3.3 | Governed definitions: tables + validated, versioned, idempotent import (`definitions import`) | Done — bootstrap path, approval in Phase 5 |
+| 3.4 | Sync: full + incremental (watermark, hashes), soft delete/restore, mass-deletion guard, run log | Done on the **[Simulated]** provider |
+| 3.5 | Reconciliation views + `reconcile` command | Done — all five statuses tested |
+| 3.6 | Integration tests on a separate test database (skip when the DB is down) | Done — 236 passed; 35 skip without DB |
+| 3.7 | Review and commit | Waiting for approval |
 
 ## Milestones
 

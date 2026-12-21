@@ -10,8 +10,12 @@ Databricks Unity Catalog metadata with a PostgreSQL serving layer and adds gover
 personalised dataset recommendations and a RAG-based metadata assistant.
 
 - **All data is synthetic and fictional.** No company data, internal code, credentials or proprietary datasets.
-- Unity Catalog (UC) is the **authoritative source** of published metadata; PostgreSQL is the
-  low-latency **serving** database for the application.
+- **Governed definitions** (business name, definition, domain, owner, sensitivity) are mastered in
+  DataHub (PostgreSQL), entered via data dictionary upload or UI. **UC comments are a publish target**,
+  never a source of definitions (ADR-018).
+- UC is authoritative only for **structure**: which catalogs/schemas/tables/columns exist and their
+  technical properties. The sync pipeline copies that structure into PostgreSQL and reconciles it with
+  the governed definitions; it never writes definitions and never changes UC.
 - Current phase and status: see `docs/PROGRESS.md`.
 
 ## The developer
@@ -59,8 +63,10 @@ explain it in technical interviews.
 
 ## Architecture constraints
 
-- Flow: Excel data dictionary → Python validation → approval workflow → publish to UC →
-  extract UC metadata → sync pipeline → PostgreSQL → Node.js REST API → React frontend.
+- Flow: Excel data dictionary / UI → Python validation → approval workflow → governed definitions
+  (PostgreSQL) → publish comments to UC; UC structure → sync pipeline → PostgreSQL `uc_*` tables →
+  reconciliation views (`IN_SYNC`/`NOT_PUBLISHED`/`DRIFTED`/`UNDOCUMENTED`/`ORPHANED`) → Node.js REST API → React.
+- Schema changes only via new files in `db/migrations/NNN_name.sql`; never edit an applied migration.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
   (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.
 - `MetadataProvider` interface: `mock` (local file-based UC simulation) now; `databricks` later.
@@ -72,7 +78,9 @@ explain it in technical interviews.
 
 - Python 3.14 project venv at `.venv` (recreate it if the folder is moved or renamed).
 - Node.js 24, npm 11, Git 2.55, Docker Desktop (must be started manually), Java 17.
-- PostgreSQL is **not** installed natively; it will run via Docker from Phase 3.
+- PostgreSQL is **not** installed natively; it runs via Docker Compose (`pgvector/pgvector:1.0.0-pg17`,
+  port bound to 127.0.0.1). Use `POSTGRES_HOST=127.0.0.1`, not `localhost` (IPv6 fallback adds ~2 s per connection).
+- Tests marked `integration` need the container and use the separate `POSTGRES_TEST_DB`; they skip if it is down.
 - Shell: PowerShell. Paths may contain spaces; always quote them.
 
 ## Common commands
@@ -92,6 +100,13 @@ python -m venv .venv
 # Validate / publish a data dictionary (publish is a dry run unless --apply; mock provider only)
 .\.venv\Scripts\python -m datahub_ai validate <file.xlsx> [--json]
 .\.venv\Scripts\python -m datahub_ai publish <file.xlsx> [--apply] [--json]
+
+# PostgreSQL (Docker Desktop must be running; credentials in the git-ignored .env)
+docker compose up -d --wait
+.\.venv\Scripts\python -m datahub_ai db migrate
+.\.venv\Scripts\python -m datahub_ai definitions import <file.xlsx> [--json]   # bootstrap, no approval yet
+.\.venv\Scripts\python -m datahub_ai sync [--mode full|incremental] [--allow-mass-delete] [--json]
+.\.venv\Scripts\python -m datahub_ai reconcile [--show STATUS ...] [--json]
 
 # Run tests
 .\.venv\Scripts\python -m pytest

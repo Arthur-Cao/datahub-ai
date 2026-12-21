@@ -127,3 +127,61 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   to a pipe in the locale code page; with cp1252, definitions containing `≥` or `中文` raise `UnicodeEncodeError`
   (reproduced with `PYTHONIOENCODING=cp1252`).
 - **Consequences:** callers always decode UTF-8; a test forces cp1252 and checks the output.
+
+## ADR-018 Governed definitions are mastered in DataHub; UC comments are a publish target — Accepted (Phase 3)
+- **Context:** the original architecture called Unity Catalog the authoritative source of published metadata and
+  planned to copy UC comments into PostgreSQL. The developer's decision: the source of truth for business metadata is
+  what users enter (dictionary upload or UI, approved from Phase 5); UC comments are populated *from* it. The template
+  already carries every business attribute (`business_name`, `business_definition`, `data_domain`, `data_owner`,
+  `sensitivity_classification`), so nothing needs to be stored as UC tags.
+- **Decision:** two layers in PostgreSQL, joined by full name:
+  `table_definitions`/`column_definitions` (desired state, written only by DataHub) and `uc_*` (actual state: UC
+  structure plus current comments, written only by the sync). UC remains authoritative for *which objects exist* and
+  their technical properties. Reconciliation views classify each object as `IN_SYNC`, `NOT_PUBLISHED`, `DRIFTED`,
+  `UNDOCUMENTED` or `ORPHANED`. The sync never copies UC comments into definitions and never writes to UC.
+- **Alternatives:** UC as master (a direct edit in Databricks would silently become the "approved" definition, bypassing
+  governance); UC tags for business attributes (extra capability risk on Free Edition, still UC as master).
+- **Consequences:** like Terraform (configuration → apply → drift detection). Known limitation: Phase 3 cannot tell
+  whether a difference comes from a UC edit or from a newer, not yet published definition — both show as `DRIFTED`.
+  Phase 5 publish jobs record what was published and split the two. `definitions import` is a bootstrap path without
+  approval until Phase 5.
+
+## ADR-019 Plain SQL migrations with a small Python runner — Accepted (Phase 3)
+- **Decision:** `db/migrations/NNN_name.sql`, applied in order by `datahub_ai/db/migrate.py`, recorded in
+  `schema_migrations` with a SHA-256 checksum (line endings normalised). All pending migrations run in one transaction
+  (PostgreSQL DDL is transactional) under an advisory lock. An edited or missing applied migration is an error.
+- **Alternatives:** Alembic (adds SQLAlchemy and an ORM-centred workflow for a schema the Node API also reads);
+  node-pg-migrate (no Node service yet); hand-run `psql` scripts (no record of what ran).
+- **Consequences:** the schema is plain SQL that both Python jobs and the Node API (Phase 4) use; about 80 lines of
+  runner code, fully tested (from scratch, no-op re-run, tamper detection, rollback of a failing migration).
+
+## ADR-020 Sync design: watermark + content hash, soft delete, mass-deletion guard, one transaction — Accepted (Phase 3)
+- **Decision:**
+  - *Change detection:* SHA-256 of the canonical JSON of the synced fields per table and per column. `last_altered` is
+    excluded from the hash: it is a change *signal*, not content.
+  - *Incremental:* compare only tables with `last_altered > watermark − 5 min`, or not active in PostgreSQL; the
+    watermark is the max `last_altered` of the last `SUCCEEDED` run. The overlap tolerates clock skew; the hash keeps
+    re-checked tables from being re-written. Deletions are still detected because the table list is always complete.
+  - *Deletes:* soft delete (`is_deleted`, `deleted_at`) and restore on reappearance; a dropped column is soft-deleted.
+  - *Guard:* abort if the run would soft-delete more than 20 % of active tables (`--allow-mass-delete` overrides), and
+    always abort if the provider returns no tables.
+  - *Atomicity and concurrency:* all metadata writes of a run in one transaction with `pg_try_advisory_xact_lock`; the
+    run log is written outside it (`RUNNING` first, final status last), so failures are recorded and change nothing.
+- **Alternatives:** truncate-and-reload (no history, readers see an empty catalog mid-load); hard delete (loses
+  `first_seen_at`, breaks references from activity and definitions); `last_altered` only, without hashes (re-writes
+  on every overlap and cannot detect a no-op change).
+- **Consequences:** idempotent, restartable runs. With the mock, `list_tables` returns columns anyway; a Databricks
+  provider should query `information_schema.tables` for names + `last_altered` first and fetch columns only for
+  candidates. Not yet guarded: mass deletion of *columns* within surviving tables.
+
+## ADR-021 Local PostgreSQL setup: pinned image, loopback only, separate test database — Accepted (Phase 3)
+- **Decision:** `pgvector/pgvector:1.0.0-pg17` (PostgreSQL 17.12, pgvector 1.0.0) via Docker Compose; port published on
+  `127.0.0.1` only; named volume; healthcheck; credentials from the git-ignored `.env` (random local password).
+  Clients use `POSTGRES_HOST=127.0.0.1`: on Windows `localhost` tries IPv6 `::1` first, measured at 2.1 s per
+  connection vs 0.05 s. Tests use `POSTGRES_TEST_DB` (default `datahub_test`), refuse to run if it equals
+  `POSTGRES_DB`, reset the `public` schema before each test, and skip when the database is unreachable.
+- **Driver:** `psycopg[binary]` 3.3 (bundled libpq, Python 3.14 wheel); every value is a bound parameter; the only
+  composed SQL is `CREATE DATABASE` in the test fixture, built with `psycopg.sql.Identifier`.
+- **Consequences:** reproducible, private local database. Known limitation: the application connects as the database
+  owner (superuser in the official image); separate least-privilege roles (migrator vs. read-only API) are planned
+  for Phase 4/9.

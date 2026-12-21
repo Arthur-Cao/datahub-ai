@@ -1,0 +1,92 @@
+"""CLI commands that use PostgreSQL: db migrate, definitions import, sync, reconcile."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from datahub_ai.cli import main
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DICTIONARY = REPO_ROOT / "sample_data" / "data_dictionary.xlsx"
+CASES = REPO_ROOT / "sample_data" / "validation_cases"
+
+
+def run(capsys, *argv: str) -> tuple[int, str, str]:
+    code = main(list(argv))
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+@pytest.fixture
+def test_db_env(pg_conn, pg_settings, monkeypatch):
+    """Point the CLI at the (empty) test database instead of the application database."""
+    monkeypatch.setenv("POSTGRES_DB", pg_settings.dbname)
+    return pg_settings
+
+
+@pytest.mark.integration
+def test_end_to_end_governed_flow(capsys, test_db_env, baseline_snapshot):
+    snap = ("--mock-snapshot", str(baseline_snapshot))
+
+    code, out, _ = run(capsys, "db", "migrate")
+    assert code == 0 and "Applied 5 migration(s)" in out and test_db_env.password not in out
+    assert run(capsys, "db", "migrate")[1].strip().endswith("is up to date.")
+
+    code, out, _ = run(capsys, *snap, "sync", "--mode", "full", "--json")
+    report = json.loads(out)
+    assert code == 0 and report["status"] == "SUCCEEDED" and report["counts"]["tables_inserted"] == 16
+
+    code, out, _ = run(capsys, *snap, "reconcile", "--json")
+    assert json.loads(out)["summary"]["TABLE"]["UNDOCUMENTED"] == 16
+
+    code, out, _ = run(capsys, *snap, "definitions", "import", "--json", str(DICTIONARY))
+    assert code == 0 and json.loads(out)["import"]["counts"] == {"INSERTED": 249}
+
+    code, out, _ = run(capsys, *snap, "reconcile")
+    assert code == 0
+    table_line = next(line for line in out.splitlines() if line.startswith("TABLE"))
+    assert table_line.split()[1:] == ["16", "0", "0", "0", "0"]
+
+    # Publish changed definitions to the [Simulated] UC, then an incremental sync sees exactly that table.
+    run(capsys, *snap, "publish", "--apply", "--run-log", str(baseline_snapshot.parent / "runs.jsonl"),
+        str(CASES / "valid_modified_comments.xlsx"))
+    run(capsys, *snap, "definitions", "import", str(CASES / "valid_modified_comments.xlsx"))
+    code, out, _ = run(capsys, *snap, "sync", "--json")
+    report = json.loads(out)
+    assert report["mode"] == "INCREMENTAL" and report["counts"]["tables_updated"] == 1
+    code, out, _ = run(capsys, *snap, "reconcile", "--json")
+    assert json.loads(out)["entries"] == []
+
+
+@pytest.mark.integration
+def test_import_of_invalid_file_is_rejected(capsys, test_db_env, baseline_snapshot):
+    run(capsys, "db", "migrate")
+    code, out, _ = run(capsys, "--mock-snapshot", str(baseline_snapshot), "definitions", "import",
+                       str(CASES / "invalid_empty_values.xlsx"))
+    assert code == 1 and "REJECTED" in out
+
+
+@pytest.mark.integration
+def test_unknown_reconcile_status_is_a_config_error(capsys, test_db_env):
+    code, _, err = run(capsys, "reconcile", "--show", "BOGUS")
+    assert code == 2 and "unknown status BOGUS" in err
+
+
+def test_unreachable_database_exits_2_without_leaking_the_password(capsys, monkeypatch):
+    monkeypatch.setenv("POSTGRES_HOST", "127.0.0.1")
+    monkeypatch.setenv("POSTGRES_PORT", "1")               # nothing listens on port 1
+    monkeypatch.setenv("POSTGRES_DB", "datahub")
+    monkeypatch.setenv("POSTGRES_USER", "datahub_app")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "very-secret-pw")
+    code, out, err = run(capsys, "db", "migrate")
+    assert code == 2 and "Cannot connect to PostgreSQL" in err
+    assert "very-secret-pw" not in out + err
+
+
+def test_missing_database_settings_exit_2(capsys, monkeypatch):
+    monkeypatch.setenv("POSTGRES_PASSWORD", "")
+    code, _, err = run(capsys, "db", "migrate")
+    assert code == 2 and "POSTGRES_PASSWORD" in err

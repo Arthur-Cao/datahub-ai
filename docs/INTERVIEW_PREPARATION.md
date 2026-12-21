@@ -5,11 +5,12 @@ Answers describe what is **actually implemented**; planned features are labelled
 ## Project introduction (30 seconds)
 
 DataHub AI is a personal portfolio project: a metadata management and data governance platform inspired by
-Microsoft Purview. It treats Databricks Unity Catalog as the authoritative metadata source, serves metadata from
-PostgreSQL for low-latency search, routes definition changes through an approval workflow before publishing them
-back to Unity Catalog, and adds personalised dataset recommendations and a RAG-based metadata assistant.
-All data is synthetic. *(Status: Phases 0–1 complete; Phase 2 in review — Excel validation and an idempotent
-publisher, running against a simulated, file-based Unity Catalog. No real Databricks integration yet.)*
+Microsoft Purview. Business definitions are mastered in DataHub and published to Databricks Unity Catalog as
+comments; Unity Catalog stays authoritative for the table structure, which is synced into PostgreSQL and reconciled
+against the governed definitions to detect drift. It adds an approval workflow, personalised dataset
+recommendations and a RAG-based metadata assistant. All data is synthetic. *(Status: Phases 0–2 complete; Phase 3
+in review — PostgreSQL in Docker, migrations, governed definitions, an incremental sync and reconciliation, all
+running against a simulated, file-based Unity Catalog. No real Databricks integration yet.)*
 
 ## Phase 0 questions
 
@@ -105,14 +106,50 @@ Through a CLI contract: `python -m datahub_ai validate|publish --json`, with doc
 found here before integration: on Windows, Python writes to a pipe in the system code page, so non-ASCII definitions
 could crash it. The CLI now forces UTF-8 output, and a test runs it with a forced cp1252 encoding.
 
+## Phase 3 questions
+
+**Q16. Where is the source of truth for metadata — Unity Catalog or your application?**
+It depends on the kind of metadata. Business definitions (name, definition, domain, owner, sensitivity) are mastered
+in DataHub, because they must go through governance; Unity Catalog comments are only a publish target. Unity Catalog
+is authoritative for structure — which tables and columns exist and their types — because DataHub does not create
+tables. I changed the design to this at the start of Phase 3: if UC were the master, a direct edit in Databricks would
+silently become the "approved" definition. It works like Terraform: desired state, apply, drift detection.
+
+**Q17. How does the incremental sync work, and why do you need both a watermark and a hash?**
+The watermark is the latest `last_altered` from the last successful run; only tables altered after it (minus a
+five-minute overlap for clock skew) are compared. The SHA-256 content hash decides whether a row is actually written.
+The watermark makes it cheap; the hash makes it idempotent — re-checking a table in the overlap window writes nothing.
+`last_altered` is not part of the hash, because it signals a change rather than being content.
+
+**Q18. How do you protect the catalog from a bad sync, e.g. the source returning nothing?**
+Three layers. Deletes are soft (`is_deleted`), so an object that reappears is restored with its history. A guard
+aborts the run if it would soft-delete more than 20 % of the active tables, and always if the provider returns zero
+tables; an explicit flag allows a genuine large cleanup. And the whole run is one transaction, so an aborted or failed
+run leaves PostgreSQL unchanged, while the run log — written outside that transaction — still records what happened.
+
+**Q19. What happens if two sync jobs start at the same time?**
+The sync takes a PostgreSQL transaction-level advisory lock with `pg_try_advisory_xact_lock`. The second run does
+not wait; it is recorded as ABORTED with "another sync run is in progress". The lock is released automatically at
+commit or rollback, so a crashed process cannot leave it stuck. Migrations use the same mechanism, but they wait.
+
+**Q20. How do you manage database schema changes?**
+Plain SQL migration files numbered `001`, `002`, … applied by an 80-line runner that records each version and a
+checksum. All pending migrations run in one transaction — PostgreSQL DDL is transactional — so a broken migration
+leaves nothing behind; a test proves that. Editing a migration that was already applied is detected by the checksum
+and rejected: the rule is to add a new migration. Tests run against a separate test database, never the app database.
+
 ## Design decisions to be able to explain
 See [DECISIONS.md](DECISIONS.md): single spec (ADR-001), determinism (ADR-002), one API + batch jobs (ADR-003),
 PostgreSQL in Docker (ADR-004), provider abstraction (ADR-005), mock LLM (ADR-006), Databricks escaping (ADR-011),
 mock UC snapshot (ADR-012), sqlglot syntax checks (ADR-013), openpyxl reader (ADR-014), publisher semantics
-(ADR-015), column comment syntax (ADR-016), CLI as integration boundary with UTF-8 output (ADR-017).
+(ADR-015), column comment syntax (ADR-016), CLI as integration boundary with UTF-8 output (ADR-017), definitions
+mastered in DataHub (ADR-018), SQL migrations (ADR-019), sync design (ADR-020), local PostgreSQL setup (ADR-021).
 
 ## Engineering challenges and lessons learned
 - *Hidden non-determinism:* `.xlsx` files contain timestamps — reproducibility must be tested by hash, not assumed.
 - *Tests catch real bugs early:* a timestamp test found sessions spilling past the reference time on the last day.
 - *SQL dialects differ:* `''` escaping is correct in PostgreSQL but silently drops the quote in Databricks (ADR-011).
 - *Encodings at process boundaries:* a cp1252 pipe would crash on `中文`; found by testing before the integration existed.
+- *Measure before optimising:* the first database test run took 4.5 minutes. Timing one connection showed `localhost`
+  cost 2.1 s on Windows (IPv6 `::1` tried first, but the container listens on IPv4 only) versus 0.05 s for
+  `127.0.0.1`; one config change brought the suite down to under a minute.

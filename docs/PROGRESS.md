@@ -4,13 +4,40 @@ _Last updated: 2026-12-21_
 
 ## Current phase
 
-**Phase 2 — Ingestion & publishing: implementation complete, awaiting developer review and commit.**
-Acceptance criteria met on the **[Simulated]** provider: the validator passes all 13 validation cases; the publisher
-is idempotent and escaping-safe. Publishing on a real Databricks workspace: **not authorised / not run**.
+**Phase 3 — PostgreSQL & sync: implementation complete, awaiting developer review and commit.**
+Acceptance criteria met: migrations apply from scratch (and are a no-op when re-run); full and incremental sync tests
+pass; the deletion guard is tested; reconciliation against governed definitions is tested. The sync source is the
+**[Simulated]** mock Unity Catalog.
+
+Architecture change agreed at the start of Phase 3 (ADR-018): **governed definitions are mastered in DataHub**
+(upload/UI); UC comments are a publish target; UC is authoritative only for structure.
 
 ## Completed
 
-### Phase 2 (2026-12-21)
+### Phase 3 (2026-12-21)
+- **[Implemented]** `docker-compose.yml`: `pgvector/pgvector:1.0.0-pg17` (PostgreSQL 17.12, pgvector 1.0.0), port on
+  127.0.0.1 only, named volume, healthcheck; credentials in git-ignored `.env` (random local password) (ADR-021).
+- **[Implemented]** `db/migrations/001–005` + runner `datahub_ai/db/migrate.py`: checksums, one transaction, advisory
+  lock, tamper/missing detection (ADR-019). Tables: `metadata_sync_runs`, `uc_schemas`, `uc_tables`, `uc_columns`,
+  `definition_import_runs`, `table_definitions`, `column_definitions`; views `catalog_table_entries`,
+  `catalog_column_entries`.
+- **[Implemented]** Governed definitions (`datahub_ai/definitions/`): validated import, versioned upsert, idempotent
+  re-import, partial files touch only listed objects, rejected imports logged (ADR-018).
+- **[Implemented]** Sync (`datahub_ai/sync/`): full + incremental (watermark, 5-min overlap), SHA-256 content hashes,
+  soft delete/restore of schemas/tables/columns, mass-deletion guard (20 %, empty provider), one transaction per run,
+  advisory lock against concurrent runs, `metadata_sync_runs` log (ADR-020).
+- **[Implemented]** Reconciliation views and `reconcile` command: `IN_SYNC`, `NOT_PUBLISHED`, `DRIFTED`,
+  `UNDOCUMENTED`, `ORPHANED`.
+- CLI: `db migrate`, `definitions import`, `sync`, `reconcile`; DB connection errors exit 2 without exposing the password.
+- Validator `Change` now carries business name, sensitivity, domain and owner (backward compatible).
+- New pinned dependencies: `psycopg[binary]==3.3.10`, `python-dotenv==1.2.4`.
+- Local demo database: migrated, full sync (6 schemas, 16 tables, 233 columns), baseline dictionary imported
+  (249 definitions); reconciliation 16/16 tables and 233/233 columns `IN_SYNC`.
+- Tests: **236 passed** (185 earlier + 51 Phase 3 = 13 migrations/settings + 5 hashing + 16 sync + 12 definitions/
+  reconciliation + 5 CLI; 36 are `integration` tests). Run on 2026-12-21 with the container up: 236 passed in 48 s.
+  With the container stopped: 201 passed, 35 skipped (skip reason printed).
+
+### Phase 2 (committed `6defd76`, 2026-12-21)
 - **[Implemented]** `datahub_ai/ingestion/`: openpyxl reader (Excel row numbers, 5 MB / 10,000-row limits),
   data type rules, validator with the 14 Phase 0 error codes + `INVALID_FILE`, MODIFIED/UNCHANGED change preview (ADR-014).
 - **[Implemented]** `datahub_ai/metadata/comment_sql.py`: `COMMENT ON TABLE` / `ALTER TABLE … ALTER COLUMN … COMMENT`
@@ -56,9 +83,9 @@ is idempotent and escaping-safe. Publishing on a real Databricks workspace: **no
 | Git 2.55.0 | Installed, user configured |
 | Python 3.14.4 | Installed (project venv) |
 | Claude Code 2.1.240 | Installed |
-| Docker 29.8.2 / Compose v5.6.0 | Installed; Docker Desktop not running at inspection time |
+| Docker 29.8.2 / Compose v5.6.0 | Installed; Docker Desktop started manually when needed |
 | Java 17 | Installed (needed for local PySpark) |
-| PostgreSQL | Not installed — will run in Docker (ADR-004) |
+| PostgreSQL 17.12 + pgvector 1.0.0 | Docker container `datahub-postgres` (ADR-004, ADR-021); not installed natively |
 | GitHub CLI | Not installed (optional) |
 | Databricks Free Edition | Not yet checked (docs/DATABRICKS_CAPABILITIES.md) |
 
@@ -70,7 +97,15 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - `publish --apply` has no approval gate yet (Phase 5); it is a development shortcut on the mock.
 - Complex Databricks types (ARRAY, MAP, STRUCT, INTERVAL) are reported as INVALID_DATA_TYPE (not used by the catalog).
 - Only business definitions are published to Unity Catalog; business name, domain, owner and sensitivity are
-  validated but stored later in PostgreSQL (Phase 3/5).
+  stored as governed definitions in PostgreSQL.
+- `definitions import` writes governed definitions without approval (bootstrap until Phase 5); there is no user
+  identity on definitions yet (`updated_by` comes with authentication in Phase 5).
+- Reconciliation cannot yet tell a direct UC edit from a newer, unpublished definition: both are `DRIFTED` (ADR-018).
+- `publish` still reads the Excel file, not the stored definitions; Phase 5 makes it publish approved requests.
+- The mass-deletion guard covers tables only, not columns within surviving tables.
+- Incremental sync still lists every table through the mock provider (needed to detect deletions); a Databricks
+  provider should list names + `last_altered` cheaply and fetch columns only for candidates (ADR-020).
+- The application connects as the database owner; least-privilege roles are planned (ADR-021).
 - Generated Databricks SQL is verified by parsing (sqlglot), not by execution; capability checks C1–C10 are pending.
 - sqlglot cannot parse `CREATE CATALOG`; that statement is checked textually.
 - If Free Edition does not allow `CREATE CATALOG`, the fallback catalog name differs from `ecommerce_dev`, which the
@@ -86,7 +121,7 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Developer review and commit of Phase 2.
+1. Developer review and commit of Phase 3.
 2. Optional, any time: run capability checks C1–C10 and record the results.
-3. Phase 3 — PostgreSQL & sync: Docker Compose for PostgreSQL + pgvector, migrations, full and incremental sync
-   from the `MetadataProvider` (hashing, `last_altered`), soft delete, mass-deletion guard, sync run log.
+3. Phase 4 — Full-stack app: Express + TypeScript API reading the reconciliation views; React + Vite + Tailwind UI
+   for catalog browse/search/filter/pagination; search indexes; p95 < 300 ms locally.

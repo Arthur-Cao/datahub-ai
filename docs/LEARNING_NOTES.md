@@ -99,3 +99,53 @@ provider that fails twice, a sleep that records delays, and a fixed clock — no
 Python on Windows writes to a pipe using the system code page unless told otherwise. If that is cp1252, printing
 `中文` crashes. The CLI forces UTF-8 so the Node API (Phase 4) can always decode the output. Lesson: whenever two
 programs exchange text, agree on the encoding explicitly.
+
+## Phase 3
+
+### Desired state vs actual state
+Governed definitions are the *desired state* (what the business approved); Unity Catalog is the *actual state*
+(what is really there). Publishing moves actual towards desired; reconciliation reports the difference
+(`IN_SYNC`, `NOT_PUBLISHED`, `DRIFTED`, `UNDOCUMENTED`, `ORPHANED`). Analogy: Terraform `.tf` files vs real
+resources, `apply` and drift detection. Never copy actual state back into desired state automatically.
+
+### Docker Compose for local infrastructure
+`docker compose up -d --wait` starts PostgreSQL and waits for its healthcheck. Data lives in a named *volume*, so
+`docker compose down` keeps it and only `down -v` deletes it. The port is published on `127.0.0.1` only, so nothing
+on the network can reach the database. Credentials come from `.env`, which Compose reads automatically.
+
+### Migrations
+A migration is a numbered SQL file applied once, in order, and recorded in `schema_migrations`. Never edit an applied
+migration (a checksum detects it) — add a new one, like never rewriting a published Delta table version. PostgreSQL
+DDL is transactional: `CREATE TABLE` inside a failed transaction disappears. (Databricks/Delta DDL is not
+transactional in this way.)
+
+### Watermark + hash incremental load
+Watermark (`last_altered > last successful max − overlap`) chooses *what to look at*; a content hash decides *whether
+to write*. Same pattern as an incremental Spark job with `MERGE ... WHEN MATCHED AND src.hash <> tgt.hash`. Only a
+SUCCEEDED run moves the watermark, so a failed run is simply retried.
+
+### Soft delete and the mass-deletion guard
+Missing objects get `is_deleted = true` instead of `DELETE`, keeping history and references. If a run would delete
+"too much" (> 20 % of tables, or the source returns nothing), it is far more likely a source problem than real
+deletes, so the run aborts. Analogy: a DLT expectation with `ON VIOLATION FAIL UPDATE`.
+
+### One transaction per run, run log outside it
+All writes of a sync happen in one transaction: commit = all, failure = nothing. The run log row is written with
+separate statements, so a FAILED or ABORTED run is still recorded even though its data changes were rolled back.
+
+### Advisory locks
+`pg_try_advisory_xact_lock(key)` is an application-defined lock on a number, released automatically at the end of the
+transaction. It prevents two sync jobs from running at once — like `max_concurrent_runs = 1` on a Databricks job.
+
+### Parameterised queries with psycopg
+`conn.execute("... WHERE full_name = %s", (name,))` sends the value separately from the SQL text, so it can never
+change the statement. Identifiers that must be composed (e.g. `CREATE DATABASE`) use `psycopg.sql.Identifier`.
+PostgreSQL uses standard `''` quote doubling, unlike Databricks (ADR-011) — but with parameters you never escape by hand.
+
+### Integration tests with a real database
+Tests use a separate `datahub_test` database, reset before every test, and skip with a clear reason if Docker is not
+running. Real database tests catch what mocks cannot: constraint violations, transaction behaviour, lock behaviour.
+
+### Measure before optimising
+The first test run took 4.5 minutes. Timing a single connection showed `localhost` cost 2.1 s on Windows (IPv6 tried
+first) and `127.0.0.1` 0.05 s. One setting fixed it.

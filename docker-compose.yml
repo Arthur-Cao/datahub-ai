@@ -1,0 +1,31 @@
+# Local infrastructure only (ADR-004): PostgreSQL 17 with the pgvector extension.
+# The application itself is containerised in Phase 9.
+#
+#   docker compose up -d      # start (reads credentials from the git-ignored .env)
+#   docker compose ps         # health status
+#   docker compose down       # stop; data stays in the named volume
+#   docker compose down -v    # stop AND delete all database data (destructive)
+name: datahub-ai
+
+services:
+  postgres:
+    image: pgvector/pgvector:1.0.0-pg17   # pinned: PostgreSQL 17.12 + pgvector 1.0.0
+    container_name: datahub-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      # Bound to the loopback interface only: the database is not reachable from the network.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  pgdata:

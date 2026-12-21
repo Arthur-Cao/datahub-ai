@@ -1,22 +1,32 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 2: synthetic data generators,
-> the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator and the publisher are
-> implemented; the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 3: synthetic data generators,
+> the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator, the publisher, the
+> PostgreSQL schema (migrations), governed definitions, the UC structure sync and reconciliation are implemented;
+> the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
 > (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
+
+**Two sources of truth, by kind of metadata (ADR-018):**
+
+| Metadata | Master | Written by | Analogy |
+|---|---|---|---|
+| Business definitions: business name, definition, domain, owner, sensitivity | **DataHub** (PostgreSQL `*_definitions`) | Dictionary upload / UI (approval from Phase 5) | Terraform configuration (desired state) |
+| Structure: catalogs, schemas, tables, columns, types | **Unity Catalog** | Whoever creates tables in Databricks | Real infrastructure (actual state) |
+| UC comments | Neither: a **publish target** | DataHub publisher only | `terraform apply` output |
 
 ## 1. System context
 
 ```mermaid
 flowchart LR
   subgraph Governance["Metadata governance flow"]
-    BU[Business User] -->|upload| XLS[Data dictionary .xlsx]
+    BU[Business User] -->|upload / UI| XLS[Data dictionary .xlsx]
     XLS --> VAL[Python validation]
-    VAL --> WF[Approval workflow<br/>DRAFT→PENDING→APPROVED/REJECTED]
-    WF -->|APPROVED| PUB[Publishing pipeline<br/>COMMENT ON TABLE/COLUMN]
+    VAL --> WF[Approval workflow<br/>planned, Phase 5]
+    WF -->|APPROVED| DEF[(Governed definitions<br/>master, PostgreSQL)]
+    DEF --> PUB[Publishing pipeline<br/>COMMENT ON TABLE/COLUMN]
   end
 
-  subgraph UC["Unity Catalog (authoritative source)"]
+  subgraph UC["Unity Catalog (authoritative for structure)"]
     MP{{MetadataProvider}}
     MOCK[Mock UC provider<br/>local JSON snapshot]
     DBX[Databricks provider<br/>planned]
@@ -24,9 +34,11 @@ flowchart LR
     MP -.- DBX
   end
 
-  PUB --> MP
-  MP -->|extract| SYNC[Sync pipeline<br/>hash diff · upsert · soft delete]
-  SYNC --> PG[(PostgreSQL + pgvector)]
+  PUB -->|comments = publish target| MP
+  MP -->|structure + current comments| SYNC[Sync pipeline<br/>watermark · hash diff · soft delete · guard]
+  SYNC --> PG[(PostgreSQL + pgvector<br/>uc_* tables)]
+  DEF --- REC0[Reconciliation views<br/>IN_SYNC · NOT_PUBLISHED · DRIFTED<br/>UNDOCUMENTED · ORPHANED]
+  PG --- REC0
 
   subgraph App["Application"]
     FE[React + Vite + TS] <--> API[Node.js / Express REST API]
@@ -55,7 +67,10 @@ flowchart LR
 | Databricks provider **[Planned]** | Python | Same interface over the SQL Statement Execution API, after the capability checks pass | Library |
 | Ingestion/validation **[Implemented]** | Python (openpyxl) | `datahub_ai/ingestion/`: read the Excel dictionary with Excel row numbers, validate (14 error codes), compute the MODIFIED/UNCHANGED change preview via `MetadataProvider` | Library + CLI (`python -m datahub_ai validate`), later called by the API |
 | Publishing pipeline **[Implemented]** on the **[Simulated]** provider | Python | `datahub_ai/publishing/`: re-check current comment, skip unchanged (idempotent), detect conflicts, retry transient errors, JSON-lines run log; renders the equivalent Databricks SQL. Approval gate **[Planned, Phase 5]** | Library + CLI (`python -m datahub_ai publish [--apply]`) |
-| Sync pipeline **[Planned, Phase 3]** | Python | UC → PostgreSQL full/incremental sync, reconciliation, deletion safeguard | Batch job |
+| PostgreSQL schema **[Implemented]** | SQL | `db/migrations/NNN_*.sql` applied by `datahub_ai/db/migrate.py` (checksums, one transaction, advisory lock); PostgreSQL 17 + pgvector 1.0.0 in Docker | `python -m datahub_ai db migrate` |
+| Governed definitions **[Implemented]** | Python | `datahub_ai/definitions/`: master copy of business metadata, versioned per object; import = validate then upsert in one transaction. Approval **[Planned, Phase 5]** | `python -m datahub_ai definitions import` (bootstrap) |
+| Sync pipeline **[Implemented]** on the **[Simulated]** provider | Python | `datahub_ai/sync/`: UC **structure** → `uc_*` tables; full + incremental (watermark with overlap), SHA-256 content hashes, soft delete/restore, mass-deletion guard, run log; never writes definitions or UC | `python -m datahub_ai sync` |
+| Reconciliation **[Implemented]** | SQL views + Python | `catalog_table_entries` / `catalog_column_entries` compare definitions with UC comments | `python -m datahub_ai reconcile` |
 | REST API **[Planned, Phase 4+]** | TypeScript (Express) | Catalog, search, workflow, auth, activity, recommendations, assistant endpoints | Node.js service |
 | Frontend **[Planned, Phase 4+]** | TypeScript (React) | Catalog UI, upload, approvals, dashboard, assistant chat | Static SPA (Vite) |
 | Recommendation engine **[Planned, Phase 7]** | Python (Pandas/NumPy/scikit-learn) | Compute recommendations, write `recommendation_results` | Batch job |
@@ -67,12 +82,15 @@ split a Data Engineer knows from "Databricks jobs write tables, BI tools read th
 
 ## 3. Key data flows
 
-### 3.1 Governance: dictionary → approval → publish → sync
-1. A user uploads an Excel dictionary. Validation produces errors or a change preview (MODIFIED/UNCHANGED rows).
-2. Valid changes become change requests (`DRAFT`), submitted as `PENDING_APPROVAL`.
+### 3.1 Governance: dictionary → approval → definitions → publish → sync → reconcile
+1. A user uploads an Excel dictionary (or edits in the UI). Validation produces errors or a change preview.
+2. Valid changes become change requests (`DRAFT`), submitted as `PENDING_APPROVAL` **[Planned, Phase 5]**.
 3. A Data Governance Officer approves or rejects (row-level lock / optimistic version check).
-4. Approval moves the request to `APPROVED`; the publisher picks it up → `PUBLISHING` → `PUBLISHED` or `PUBLISH_FAILED` (retryable).
-5. The sync pipeline re-reads UC so PostgreSQL reflects what is **actually** published (UC stays authoritative).
+4. Approval writes the **governed definitions** (master) and queues publishing → `PUBLISHING` → `PUBLISHED` or
+   `PUBLISH_FAILED` (retryable). In Phase 3 `definitions import` writes definitions directly (bootstrap, no approval).
+5. The sync pipeline re-reads UC **structure and current comments**; the reconciliation views then show, per object,
+   whether UC matches the governed definition. A direct edit in Databricks shows as `DRIFTED`; it is never copied
+   back into the definitions — the fix is to publish again.
 
 ### 3.2 Behaviour → recommendations
 Frontend events → API (identity from session) → `user_activity` → batch recommendation job → `recommendation_results` → API → UI.
@@ -82,22 +100,37 @@ Metadata in PostgreSQL → documents per table/column → chunks → embeddings 
 Question → embed → vector search **filtered by the user's permissions** → top-k chunks → LLM prompt with
 citations → answer, or "insufficient information".
 
-## 4. Database design (planned, Phase 3)
+## 4. Database design
+
+### 4.1 Implemented in Phase 3 (`db/migrations/001`–`005`)
+
+| Object | Written by | Purpose / key points |
+|---|---|---|
+| `schema_migrations` | migration runner | Applied version, name, SHA-256 checksum |
+| `metadata_sync_runs` | sync | One row per run (`RUNNING` → `SUCCEEDED`/`FAILED`/`ABORTED`), counts (JSONB), `watermark_before/after`, message |
+| `uc_schemas`, `uc_tables`, `uc_columns` | sync only | UC **structure** (actual state): technical properties, current `uc_comment`, `content_hash`, `uc_last_altered`, `is_deleted`/`deleted_at`, `first_seen_at`, `last_changed_at`, `last_changed_run_id`. Unique natural keys (`full_name`); FK chain column → table → schema |
+| `table_definitions`, `column_definitions` | definitions import (UI/approval later) | **Governed definitions** (master): business name, definition, domain, owner (tables), sensitivity (CHECK constraint), `source` (`BASELINE_IMPORT`/`UPLOAD`/`UI`), `version` |
+| `definition_import_runs` | definitions import | Each import (`SUCCEEDED`/`REJECTED`), counts, error count |
+| `catalog_table_entries`, `catalog_column_entries` (views) | — | `FULL OUTER JOIN` of UC structure and definitions on `full_name`, with `sync_status` |
+
+Definitions are joined to UC objects by **name, not by foreign key**: a definition must survive its UC object
+disappearing (it is then `ORPHANED`), and the two sides are written by different processes.
+Search indexes are added in Phase 4 together with the queries that need them.
+
+### 4.2 Planned (later phases)
 
 | Table | Purpose |
 |---|---|
-| `catalogs`, `schemas`, `metadata_tables`, `metadata_columns` | Serving copy of UC metadata, with `content_hash`, `is_deleted`, `last_synced_at` |
 | `users`, `roles`, `user_roles` | Identity and RBAC (password hashes only) |
 | `metadata_access_permissions` | Which roles/users can see which domains / sensitivity levels |
 | `approval_requests`, `approval_history` | Workflow state + immutable state transitions |
-| `metadata_publish_jobs` | Publishing attempts, results, retry counts |
-| `metadata_sync_runs` | Sync run log, counts, status, last successful run |
+| `metadata_publish_jobs` | Publishing attempts, results, retry counts; also lets reconciliation tell `DRIFTED` (UC edited) from "pending publish" (definition newer) |
 | `user_activity` | Behaviour events |
 | `recommendation_results` | Precomputed recommendations per user and strategy |
 | `metadata_embeddings` | Chunk text, metadata reference, `vector` column (pgvector) |
 | `audit_logs` | Append-only audit trail |
 
-Detailed DDL, keys and indexes will be designed and documented in Phase 3.
+Tables are created by the migration of the phase that first needs them (no empty tables for future phases).
 
 ## 5. Permission model (assumption, to be confirmed in Phase 5)
 

@@ -16,8 +16,8 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 |---|---|---|
 | 0 | Planning, documentation, synthetic data | Complete |
 | 1 | Unity Catalog setup (Databricks SQL, mock provider) | Complete — mock provider is Simulated; Databricks checks pending |
-| 2 | Data dictionary ingestion, validation, publishing | **In review** — publishing runs on the Simulated provider only |
-| 3 | PostgreSQL schema and metadata synchronisation | Planned |
+| 2 | Data dictionary ingestion, validation, publishing | Complete — publishing runs on the Simulated provider only |
+| 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | **In review** — sync source is the Simulated provider |
 | 4 | React frontend + Node.js REST API, metadata browsing | Planned |
 | 5 | Authentication, approval workflow, audit | Planned |
 | 6 | User behaviour tracking | Planned |
@@ -37,8 +37,10 @@ Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
   preview changes against current Unity Catalog comments.
 - **Approval workflow** — `DRAFT → PENDING_APPROVAL → APPROVED/REJECTED → PUBLISHING → PUBLISHED/PUBLISH_FAILED`,
   with role-based access control and an audit trail.
-- **Publishing and synchronisation** — publish approved definitions with `COMMENT ON TABLE/COLUMN`; sync Unity Catalog
-  metadata to PostgreSQL with snapshot/hash-based change detection.
+- **Governed definitions, publishing and synchronisation** — business definitions are mastered in DataHub and
+  published to Unity Catalog with `COMMENT ON TABLE/COLUMN`; Unity Catalog structure is synced to PostgreSQL
+  (watermark + hash change detection, soft delete, mass-deletion guard) and reconciled with the definitions to show
+  what is in sync, not yet published, drifted, undocumented or orphaned.
 - **Recommendations** — rule-based, collaborative filtering and semantic recommendations, evaluated with Precision@K / Recall@K.
 - **RAG metadata assistant** — permission-aware retrieval over pgvector with source citations.
 
@@ -55,7 +57,8 @@ Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
 
 ## Getting started (Windows)
 
-Prerequisites: Git, Python 3.12+ (developed on 3.14), PowerShell. Node.js and Docker Desktop are needed from later phases.
+Prerequisites: Git, Python 3.12+ (developed on 3.14), PowerShell, Docker Desktop (for PostgreSQL). Node.js is needed
+from Phase 4.
 
 ```powershell
 git clone <repository-url> DataHubAI
@@ -79,12 +82,19 @@ python -m venv .venv
 .\.venv\Scripts\python -m datahub_ai publish sample_data\validation_cases\valid_single_quotes.xlsx
 .\.venv\Scripts\python -m datahub_ai publish sample_data\validation_cases\valid_single_quotes.xlsx --apply
 
-# Run all tests
+# PostgreSQL: copy .env.example to .env and set POSTGRES_PASSWORD, start Docker Desktop, then
+docker compose up -d --wait
+.\.venv\Scripts\python -m datahub_ai db migrate
+.\.venv\Scripts\python -m datahub_ai sync --mode full                              # UC structure -> PostgreSQL
+.\.venv\Scripts\python -m datahub_ai definitions import sample_data\data_dictionary.xlsx
+.\.venv\Scripts\python -m datahub_ai reconcile                                     # definitions vs UC comments
+
+# Run all tests (database tests skip if PostgreSQL is not running)
 .\.venv\Scripts\python -m pytest
 ```
 
-`publish --apply` writes only to the local **simulated** Unity Catalog and stands in for an approved change request
-until the approval workflow exists (Phase 5).
+`publish --apply` writes only to the local **simulated** Unity Catalog and `definitions import` writes definitions
+directly; both stand in for an approved change request until the approval workflow exists (Phase 5).
 
 ## Repository layout (current)
 
@@ -92,14 +102,19 @@ until the approval workflow exists (Phase 5).
 datahub_ai/metadata/      MetadataProvider interface, mock (Simulated) Unity Catalog, identifier/escaping, comment SQL
 datahub_ai/ingestion/     Excel data dictionary reader and validator (change preview)
 datahub_ai/publishing/    Publisher (idempotent, conflict-aware, retries, run log)
-datahub_ai/cli.py         python -m datahub_ai validate | publish
+datahub_ai/db/            PostgreSQL settings, connections, migration runner
+datahub_ai/definitions/   Governed definitions (master business metadata) import
+datahub_ai/sync/          UC structure sync (watermark, hashes, soft delete, guard) and reconciliation
+datahub_ai/cli.py         python -m datahub_ai validate | publish | db | definitions | sync | reconcile
+db/migrations/            Numbered SQL migrations (PostgreSQL 17 + pgvector)
+docker-compose.yml        Local PostgreSQL (loopback only)
 scripts/synthetic_data/   Synthetic data generators (catalog_spec.py is the single source of truth)
 scripts/databricks/       Databricks SQL generator
 scripts/metadata/         Mock Unity Catalog initialisation
 databricks/sql/           Generated Databricks SQL (run manually in a workspace)
 sample_data/              Generated datasets: data dictionary, users, activity, approvals,
                           validation cases, RAG evaluation set
-tests/                    data/, databricks/, metadata/, ingestion/, publishing/, test_cli.py
+tests/                    data/, databricks/, metadata/, ingestion/, publishing/, db/, sync/, CLI tests
 docs/                     Requirements, architecture, plan, progress, decisions, learning notes, interview prep
 ```
 
@@ -107,9 +122,10 @@ docs/                     Requirements, architecture, plan, progress, decisions,
 
 ```mermaid
 flowchart LR
-  XLS[Excel data dictionary] --> VAL[Python validation] --> WF[Approval workflow] --> PUB[Publish to Unity Catalog]
-  PUB --> UC[(Unity Catalog<br/>mock provider first)]
-  UC --> SYNC[Metadata sync] --> PG[(PostgreSQL + pgvector)]
+  XLS[Excel data dictionary / UI] --> VAL[Python validation] --> WF[Approval workflow] --> DEF[(Governed definitions<br/>master)]
+  DEF --> PUB[Publish comments] --> UC[(Unity Catalog<br/>mock provider first)]
+  UC -->|structure| SYNC[Metadata sync] --> PG[(PostgreSQL + pgvector)]
+  DEF --- PG
   PG <--> API[Node.js REST API] <--> FE[React frontend]
   PG --> REC[Recommendation engine]
   PG --> RAG[RAG assistant]

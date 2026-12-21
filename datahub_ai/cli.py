@@ -1,15 +1,21 @@
-"""Command-line entry point: validate and publish data dictionary files.
+"""Command-line entry point: validate, publish, store definitions and sync metadata.
 
 Usage (from the repository root):
     python -m datahub_ai validate <file.xlsx> [--json]
     python -m datahub_ai publish  <file.xlsx> [--apply] [--json]
+    python -m datahub_ai db migrate
+    python -m datahub_ai definitions import <file.xlsx> [--json]
+    python -m datahub_ai sync [--mode full|incremental] [--allow-mass-delete] [--json]
+    python -m datahub_ai reconcile [--show STATUS ...] [--json]
 
 `publish` is a dry run unless --apply is given. Only the [Simulated] mock provider exists:
 --apply writes to the local mock Unity Catalog and stands in for an approved change request
-until the approval workflow is built (Phase 5).
+until the approval workflow is built (Phase 5). `definitions import` is the Phase 3 bootstrap
+path into the governed definitions; from Phase 5 the same write path sits behind approval.
+Database settings come from the environment or the git-ignored .env file.
 
-Exit codes: 0 = valid / all items succeeded, 1 = validation errors or failed/conflicting items,
-2 = configuration problem.
+Exit codes: 0 = success, 1 = validation errors / failed or aborted run / failed items,
+2 = configuration or connection problem.
 """
 
 from __future__ import annotations
@@ -21,9 +27,15 @@ import os
 import sys
 from pathlib import Path
 
+import psycopg
+from dotenv import load_dotenv
+
+from datahub_ai.db import DbConfigError, DbSettings, MigrationError, connect, migrate
+from datahub_ai.definitions import import_definitions, record_rejected_import
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
 from datahub_ai.publishing import Publisher, PublishReport, append_run_log
+from datahub_ai.sync import SYNC_STATUSES, Syncer, SyncMode, entries_with_status, status_summary
 
 DEFAULT_MOCK_SNAPSHOT = Path("local_data/mock_uc/unity_catalog.json")
 DEFAULT_RUN_LOG = Path("local_data/logs/publish_runs.jsonl")
@@ -115,6 +127,96 @@ def cmd_publish(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
+def _db_settings() -> DbSettings:
+    try:
+        return DbSettings.from_env()
+    except DbConfigError as e:
+        raise ConfigError(str(e)) from e
+
+
+def cmd_db_migrate(args: argparse.Namespace) -> int:
+    settings = _db_settings()
+    with connect(settings) as conn:
+        try:
+            applied = migrate(conn)
+        except MigrationError as e:
+            print(f"Migration error: {e}", file=sys.stderr)
+            return 1
+    if applied:
+        print(f"Applied {len(applied)} migration(s) to {settings.describe()}:")
+        for m in applied:
+            print(f"  {m.version:03d}_{m.name}")
+    else:
+        print(f"Database {settings.describe()} is up to date.")
+    return 0
+
+
+def cmd_definitions_import(args: argparse.Namespace) -> int:
+    result = validate_dictionary(args.file, make_provider(args.mock_snapshot))
+    with connect(_db_settings()) as conn:
+        if not result.is_valid:
+            run_id = record_rejected_import(conn, file_name=args.file.name, error_count=len(result.errors))
+            if args.json:
+                print(json.dumps({"validation": _validation_dict(args.file, result), "import": None,
+                                  "rejected_run_id": run_id}, ensure_ascii=False, indent=2))
+            else:
+                _print_validation(args.file, result)
+                print(f"Nothing imported (run {run_id} recorded as REJECTED): fix the validation errors first.")
+            return 1
+        report = import_definitions(conn, result.changes, file_name=args.file.name)
+    if args.json:
+        print(json.dumps({"validation": _validation_dict(args.file, result), "import": report.to_dict()},
+                         ensure_ascii=False, indent=2))
+    else:
+        print(f"Definition import run {report.run_id} ({report.source}): {args.file.name}")
+        for i in report.items:
+            if i.action != "UNCHANGED":
+                print(f"  {i.action:<10} v{i.version:<3} {i.object_type:<7} {i.full_name}")
+        print(f"  Summary: {report.counts}")
+        print("Note: BASELINE_IMPORT bypasses the approval workflow (planned, Phase 5).")
+    return 0
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    provider = make_provider(args.mock_snapshot)
+    settings = _db_settings()
+    report = Syncer(provider, lambda: connect(settings), provider_name="mock").run(
+        SyncMode(args.mode.upper()), allow_mass_delete=args.allow_mass_delete)
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(f"Sync run {report.run_id} ({report.mode.value}, source: [Simulated] mock Unity Catalog): "
+              f"{report.status}")
+        if report.message:
+            print(f"  {report.message}")
+        for k, v in report.counts.items():
+            print(f"  {k:<18} {v}")
+        print(f"  watermark: {report.watermark_before} -> {report.watermark_after}")
+    return 0 if report.ok else 1
+
+
+def cmd_reconcile(args: argparse.Namespace) -> int:
+    show = tuple(s.upper() for s in args.show) if args.show else ("NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED",
+                                                                   "ORPHANED")
+    bad = set(show) - set(SYNC_STATUSES)
+    if bad:
+        raise ConfigError(f"unknown status {', '.join(sorted(bad))}; choose from {', '.join(SYNC_STATUSES)}")
+    with connect(_db_settings()) as conn:
+        summary = status_summary(conn)
+        entries = entries_with_status(conn, show, limit=args.limit)
+    if args.json:
+        print(json.dumps({"summary": summary, "entries": entries}, ensure_ascii=False, indent=2))
+        return 0
+    print(f"{'':<8}" + "".join(f"{s:>15}" for s in SYNC_STATUSES))
+    for object_type, counts in summary.items():
+        print(f"{object_type:<8}" + "".join(f"{counts[s]:>15}" for s in SYNC_STATUSES))
+    if entries:
+        print(f"\nEntries with status {', '.join(show)} (up to {args.limit} per object type):")
+        for e in entries:
+            print(f"  {e['sync_status']:<14} {e['object_type']:<7} {e['full_name']}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m datahub_ai", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -134,6 +236,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--run-log", type=Path, default=DEFAULT_RUN_LOG, help="JSON-lines run log")
     p.set_defaults(func=cmd_publish)
+
+    db = sub.add_parser("db", help="PostgreSQL schema management").add_subparsers(dest="db_command", required=True)
+    db.add_parser("migrate", help="apply pending migrations from db/migrations").set_defaults(func=cmd_db_migrate)
+
+    d = sub.add_parser("definitions", help="governed business definitions (master data)").add_subparsers(
+        dest="definitions_command", required=True)
+    di = d.add_parser("import", help="validate a data dictionary and store it as governed definitions")
+    di.add_argument("file", type=Path)
+    di.add_argument("--json", action="store_true", help="machine-readable output")
+    di.set_defaults(func=cmd_definitions_import)
+
+    s = sub.add_parser("sync", help="sync Unity Catalog structure into PostgreSQL")
+    s.add_argument("--mode", choices=("full", "incremental"), default="incremental")
+    s.add_argument("--allow-mass-delete", action="store_true",
+                   help="allow a run that soft-deletes more than 20%% of the active tables")
+    s.add_argument("--json", action="store_true", help="machine-readable output")
+    s.set_defaults(func=cmd_sync)
+
+    r = sub.add_parser("reconcile", help="compare governed definitions with Unity Catalog comments")
+    r.add_argument("--show", nargs="*", metavar="STATUS",
+                   help=f"statuses to list (default: all but IN_SYNC); one of {', '.join(SYNC_STATUSES)}")
+    r.add_argument("--limit", type=int, default=50, help="max entries listed per object type")
+    r.add_argument("--json", action="store_true", help="machine-readable output")
+    r.set_defaults(func=cmd_reconcile)
     return parser
 
 
@@ -146,6 +272,7 @@ def _force_utf8_output() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     _force_utf8_output()
+    load_dotenv(override=False)    # real environment variables win over .env
     args = build_parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stderr)
@@ -153,4 +280,9 @@ def main(argv: list[str] | None = None) -> int:
         return args.func(args)
     except ConfigError as e:
         print(f"Configuration error: {e}", file=sys.stderr)
+        return 2
+    except psycopg.OperationalError as e:
+        first_line = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
+        print(f"Cannot connect to PostgreSQL: {first_line}\n"
+              "Is Docker Desktop running and the database started (docker compose up -d)?", file=sys.stderr)
         return 2
