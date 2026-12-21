@@ -4,12 +4,16 @@ _Last updated: 2026-12-21_
 
 ## Current phase
 
-**Phase 0 — Planning and synthetic data: implementation complete, awaiting review and first commit.**
+**Phase 0 — Planning and synthetic data: complete and committed (`8c897b2`, 2026-12-21).**
+Next: Phase 1 — Unity Catalog setup (not started; awaiting plan approval).
 
 ## Completed
 
 - Read-only environment inspection (see "Environment" below).
-- Git repository initialised on branch `main` (no commits yet).
+- Git repository initialised on branch `main`; first commit `8c897b2` ("Phase 0: project foundations and
+  reproducible synthetic data").
+- Project folder renamed `DataHub AI` → `DataHubAI` (removes spaces from paths); `.venv` recreated afterwards
+  (a venv stores absolute paths and breaks when its folder moves). Tests re-run: **35 passed** (2026-12-21, ~10 s).
 - Repository configuration: `.gitignore`, `.gitattributes`, `.env.example`, `pytest.ini`, `requirements-dev.txt`.
 - Project venv `.venv` with pinned dependencies (pandas 3.1.2, numpy 2.5.5, openpyxl 3.1.5, Faker 40.83.0, pytest 9.2.0).
 - Documentation: CLAUDE.md, README.md, REQUIREMENTS, ARCHITECTURE, SYNTHETIC_DATA, PROJECT_PLAN, PROGRESS,
@@ -32,12 +36,6 @@ _Last updated: 2026-12-21_
 | GitHub CLI | Not installed (optional) |
 
 Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs will be slow (ADR-006).
-
-## Pending (Phase 0)
-
-- Developer review of generated files and documentation.
-- First commit (after approval).
-- Optional: rename project folder `DataHub AI` → `DataHubAI` (developer action), then recreate `.venv`.
 
 ## Known issues / limitations
 
