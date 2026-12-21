@@ -1,0 +1,8 @@
+# Phase 0 Python dependencies (synthetic data generation + tests).
+# Versions are pinned because generated outputs must be reproducible:
+# a different Faker/NumPy version may produce different values for the same seed.
+pandas==3.1.2
+numpy==2.5.5
+openpyxl==3.1.5   # Excel (.xlsx) read/write engine used by pandas
+Faker==40.83.0    # realistic fictional names for users.csv
+pytest==9.2.0

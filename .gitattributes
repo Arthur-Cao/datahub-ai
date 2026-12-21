@@ -1,0 +1,18 @@
+# Normalise line endings in the repository (LF), regardless of the developer OS.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Generated data files: LF so file hashes are identical on every OS
+*.csv   text eol=lf
+*.jsonl text eol=lf
+*.json  text eol=lf
+
+# Binary files
+*.xlsx binary
+*.png  binary
+*.jpg  binary
+*.ico  binary

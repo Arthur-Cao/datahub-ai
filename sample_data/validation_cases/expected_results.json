@@ -1,0 +1,496 @@
+{
+  "baseline": "Current Unity Catalog comments are assumed to equal the definitions in scripts/synthetic_data/catalog_spec.py.",
+  "rules": [
+    "Identifiers are trimmed and lower-cased before validation; data types are upper-cased and spaces removed.",
+    "Completely blank rows are ignored and produce no error.",
+    "Row numbers are Excel row numbers: the header is row 1, the first data row is row 2.",
+    "Existence checks are skipped for a row whose identifiers are missing or invalid.",
+    "When an object does not exist, only the first missing level is reported (CATALOG_NOT_FOUND, then SCHEMA_NOT_FOUND, then TABLE_NOT_FOUND, then COLUMN_NOT_FOUND).",
+    "File-level errors (MISSING_SHEET, MISSING_REQUIRED_HEADER) stop row-level validation of that sheet."
+  ],
+  "error_codes": {
+    "MISSING_SHEET": "A required worksheet (tables or columns) is missing.",
+    "MISSING_REQUIRED_HEADER": "A required column header is missing from a worksheet.",
+    "REQUIRED_FIELD_MISSING": "A required field is empty or whitespace only.",
+    "MISSING_BUSINESS_DEFINITION": "business_definition is empty or whitespace only.",
+    "INVALID_IDENTIFIER": "Catalog, schema, table or column name contains characters other than letters, digits and underscores (after trimming and lower-casing).",
+    "CATALOG_NOT_FOUND": "The catalog does not exist in Unity Catalog.",
+    "SCHEMA_NOT_FOUND": "The schema does not exist in the catalog.",
+    "TABLE_NOT_FOUND": "The table does not exist in the schema.",
+    "COLUMN_NOT_FOUND": "The column does not exist in the table.",
+    "DUPLICATE_RECORD": "The same object appears more than once in a sheet (identifiers compared after trimming and lower-casing). Reported on every occurrence after the first.",
+    "INVALID_DATA_TYPE": "data_type is not a valid Databricks data type.",
+    "DATA_TYPE_MISMATCH": "data_type is valid but differs from the column's actual data type.",
+    "INVALID_SENSITIVITY_CLASSIFICATION": "sensitivity_classification is not PUBLIC, INTERNAL, CONFIDENTIAL or RESTRICTED.",
+    "INVALID_NULLABLE_VALUE": "nullable is not YES or NO."
+  },
+  "change_types": {
+    "MODIFIED": "Definition differs from the current Unity Catalog comment; a change request will be created.",
+    "UNCHANGED": "Definition equals the current comment; the row is skipped (not an error)."
+  },
+  "cases": [
+    {
+      "file": "valid_modified_comments.xlsx",
+      "scenarios": [
+        "modified_comments"
+      ],
+      "description": "All rows are valid and every definition differs from the current comment.",
+      "expected_valid": true,
+      "expected_errors": [],
+      "expected_changes": [
+        {
+          "sheet": "tables",
+          "row": 2,
+          "object": "ecommerce_dev.sales.customer_order",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 2,
+          "object": "ecommerce_dev.sales.customer_order.order_amount",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 3,
+          "object": "ecommerce_dev.sales.customer_order.order_status",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "object": "ecommerce_dev.sales.customer_order.sales_channel",
+          "change_type": "MODIFIED"
+        }
+      ]
+    },
+    {
+      "file": "valid_unchanged_comments.xlsx",
+      "scenarios": [
+        "unchanged_comments"
+      ],
+      "description": "All rows are valid and identical to the current comments, so every row is UNCHANGED.",
+      "expected_valid": true,
+      "expected_errors": [],
+      "expected_changes": [
+        {
+          "sheet": "tables",
+          "row": 2,
+          "object": "ecommerce_dev.product.product_category",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 2,
+          "object": "ecommerce_dev.product.product_category.category_id",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 3,
+          "object": "ecommerce_dev.product.product_category.category_code",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "object": "ecommerce_dev.product.product_category.category_name",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 5,
+          "object": "ecommerce_dev.product.product_category.parent_category_id",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 6,
+          "object": "ecommerce_dev.product.product_category.category_level",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 7,
+          "object": "ecommerce_dev.product.product_category.category_path",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 8,
+          "object": "ecommerce_dev.product.product_category.is_active",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 9,
+          "object": "ecommerce_dev.product.product_category.display_order",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 10,
+          "object": "ecommerce_dev.product.product_category.created_at",
+          "change_type": "UNCHANGED"
+        },
+        {
+          "sheet": "columns",
+          "row": 11,
+          "object": "ecommerce_dev.product.product_category.updated_at",
+          "change_type": "UNCHANGED"
+        }
+      ]
+    },
+    {
+      "file": "valid_single_quotes.xlsx",
+      "scenarios": [
+        "single_quotes",
+        "modified_comments"
+      ],
+      "description": "Definitions contain single quotes. They are valid; the publisher must escape them (' becomes '') before building COMMENT statements.",
+      "expected_valid": true,
+      "expected_errors": [],
+      "expected_changes": [
+        {
+          "sheet": "tables",
+          "row": 2,
+          "object": "ecommerce_dev.sales.refund_history",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 2,
+          "object": "ecommerce_dev.customer.customer_info.loyalty_tier",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 3,
+          "object": "ecommerce_dev.sales.refund_history.refund_reason_description",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "object": "ecommerce_dev.sales.refund_history.refund_method",
+          "change_type": "MODIFIED"
+        }
+      ]
+    },
+    {
+      "file": "valid_special_characters.xlsx",
+      "scenarios": [
+        "special_characters",
+        "modified_comments"
+      ],
+      "description": "Definitions contain symbols, Unicode, a backslash, a line break and SQL-like text. All are valid business text and must be stored literally, never executed.",
+      "expected_valid": true,
+      "expected_errors": [],
+      "expected_changes": [
+        {
+          "sheet": "columns",
+          "row": 2,
+          "object": "ecommerce_dev.sales.customer_order.tax_amount",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 3,
+          "object": "ecommerce_dev.finance.financial_summary.gross_margin_pct",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "object": "ecommerce_dev.inventory.stock_movement.reference_id",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 5,
+          "object": "ecommerce_dev.finance.payment_history.failure_reason",
+          "change_type": "MODIFIED"
+        },
+        {
+          "sheet": "columns",
+          "row": 6,
+          "object": "ecommerce_dev.product.product_info.product_description",
+          "change_type": "MODIFIED"
+        }
+      ]
+    },
+    {
+      "file": "invalid_special_characters_in_identifiers.xlsx",
+      "scenarios": [
+        "special_characters"
+      ],
+      "description": "Object names containing spaces, hyphens or SQL fragments are rejected as INVALID_IDENTIFIER.",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "columns",
+          "row": 3,
+          "field": "column_name",
+          "code": "INVALID_IDENTIFIER"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "field": "table_name",
+          "code": "INVALID_IDENTIFIER"
+        },
+        {
+          "sheet": "columns",
+          "row": 5,
+          "field": "column_name",
+          "code": "INVALID_IDENTIFIER"
+        },
+        {
+          "sheet": "tables",
+          "row": 2,
+          "field": "schema_name",
+          "code": "INVALID_IDENTIFIER"
+        }
+      ],
+      "expected_changes": null
+    },
+    {
+      "file": "invalid_nonexistent_tables.xlsx",
+      "scenarios": [
+        "non_existent_tables"
+      ],
+      "description": "References to a catalog, schema or table that does not exist.",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "tables",
+          "row": 3,
+          "field": "table_name",
+          "code": "TABLE_NOT_FOUND"
+        },
+        {
+          "sheet": "tables",
+          "row": 4,
+          "field": "catalog_name",
+          "code": "CATALOG_NOT_FOUND"
+        },
+        {
+          "sheet": "columns",
+          "row": 2,
+          "field": "table_name",
+          "code": "TABLE_NOT_FOUND"
+        },
+        {
+          "sheet": "columns",
+          "row": 3,
+          "field": "schema_name",
+          "code": "SCHEMA_NOT_FOUND"
+        }
+      ],
+      "expected_changes": null
+    },
+    {
+      "file": "invalid_nonexistent_columns.xlsx",
+      "scenarios": [
+        "non_existent_columns"
+      ],
+      "description": "Columns that do not exist in otherwise valid tables.",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "columns",
+          "row": 3,
+          "field": "column_name",
+          "code": "COLUMN_NOT_FOUND"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "field": "column_name",
+          "code": "COLUMN_NOT_FOUND"
+        }
+      ],
+      "expected_changes": null
+    },
+    {
+      "file": "invalid_duplicate_records.xlsx",
+      "scenarios": [
+        "duplicate_records"
+      ],
+      "description": "The same table or column appears more than once, including a variant that differs only by case and surrounding spaces.",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "tables",
+          "row": 3,
+          "field": "table_name",
+          "code": "DUPLICATE_RECORD"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "field": "column_name",
+          "code": "DUPLICATE_RECORD"
+        },
+        {
+          "sheet": "columns",
+          "row": 5,
+          "field": "column_name",
+          "code": "DUPLICATE_RECORD"
+        }
+      ],
+      "expected_changes": null
+    },
+    {
+      "file": "invalid_missing_definitions.xlsx",
+      "scenarios": [
+        "missing_business_definitions"
+      ],
+      "description": "business_definition is empty or whitespace only.",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "tables",
+          "row": 2,
+          "field": "business_definition",
+          "code": "MISSING_BUSINESS_DEFINITION"
+        },
+        {
+          "sheet": "columns",
+          "row": 3,
+          "field": "business_definition",
+          "code": "MISSING_BUSINESS_DEFINITION"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "field": "business_definition",
+          "code": "MISSING_BUSINESS_DEFINITION"
+        }
+      ],
+      "expected_changes": null
+    },
+    {
+      "file": "invalid_data_types.xlsx",
+      "scenarios": [
+        "invalid_data_types"
+      ],
+      "description": "Non-Databricks data types, an out-of-range DECIMAL precision and a type that does not match the actual column. Lower-case or spaced variants of the correct type are valid.",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "columns",
+          "row": 2,
+          "field": "data_type",
+          "code": "INVALID_DATA_TYPE"
+        },
+        {
+          "sheet": "columns",
+          "row": 3,
+          "field": "data_type",
+          "code": "INVALID_DATA_TYPE"
+        },
+        {
+          "sheet": "columns",
+          "row": 4,
+          "field": "data_type",
+          "code": "INVALID_DATA_TYPE"
+        },
+        {
+          "sheet": "columns",
+          "row": 5,
+          "field": "data_type",
+          "code": "DATA_TYPE_MISMATCH"
+        }
+      ],
+      "expected_changes": null
+    },
+    {
+      "file": "invalid_empty_values.xlsx",
+      "scenarios": [
+        "empty_values"
+      ],
+      "description": "Required fields left empty, invalid enumerated values and a fully blank row (which is ignored).",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "tables",
+          "row": 2,
+          "field": "data_owner",
+          "code": "REQUIRED_FIELD_MISSING"
+        },
+        {
+          "sheet": "tables",
+          "row": 3,
+          "field": "sensitivity_classification",
+          "code": "INVALID_SENSITIVITY_CLASSIFICATION"
+        },
+        {
+          "sheet": "columns",
+          "row": 2,
+          "field": "schema_name",
+          "code": "REQUIRED_FIELD_MISSING"
+        },
+        {
+          "sheet": "columns",
+          "row": 3,
+          "field": "table_name",
+          "code": "REQUIRED_FIELD_MISSING"
+        },
+        {
+          "sheet": "columns",
+          "row": 5,
+          "field": "data_type",
+          "code": "REQUIRED_FIELD_MISSING"
+        },
+        {
+          "sheet": "columns",
+          "row": 6,
+          "field": "nullable",
+          "code": "REQUIRED_FIELD_MISSING"
+        },
+        {
+          "sheet": "columns",
+          "row": 7,
+          "field": "nullable",
+          "code": "INVALID_NULLABLE_VALUE"
+        }
+      ],
+      "expected_changes": null
+    },
+    {
+      "file": "invalid_missing_sheet.xlsx",
+      "scenarios": [
+        "file_format"
+      ],
+      "description": "The columns worksheet is missing.",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "columns",
+          "row": null,
+          "field": null,
+          "code": "MISSING_SHEET"
+        }
+      ],
+      "expected_changes": null
+    },
+    {
+      "file": "invalid_missing_header.xlsx",
+      "scenarios": [
+        "file_format"
+      ],
+      "description": "The columns worksheet has no business_definition header.",
+      "expected_valid": false,
+      "expected_errors": [
+        {
+          "sheet": "columns",
+          "row": 1,
+          "field": "business_definition",
+          "code": "MISSING_REQUIRED_HEADER"
+        }
+      ],
+      "expected_changes": null
+    }
+  ]
+}

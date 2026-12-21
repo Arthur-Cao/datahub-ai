@@ -1,0 +1,48 @@
+# --- Secrets & local configuration (never commit) ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+.databrickscfg
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# --- Node.js (later phases) ---
+node_modules/
+dist/
+build/
+coverage/
+playwright-report/
+test-results/
+
+# --- Spark / local data artefacts ---
+spark-warehouse/
+metastore_db/
+derby.log
+*.parquet
+local_data/
+
+# --- Editors / OS ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# --- Office lock files ---
+~$*.xlsx
+
+# --- Logs ---
+*.log
+logs/

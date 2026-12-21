@@ -1,0 +1,39 @@
+# Project Plan
+
+Each phase ends with a completion report and requires explicit approval before the next phase starts.
+
+| Phase | Goal | Key tasks | Depends on | Acceptance criteria (summary) |
+|---|---|---|---|---|
+| **0** Planning & synthetic data | Foundations | Environment check; requirements; architecture; docs; Git; reproducible datasets A–F; data tests | — | Datasets A–F generated deterministically; 35 data tests pass; docs complete; nothing committed without approval |
+| **1** Unity Catalog setup | UC structure exists | Generate Databricks SQL (catalog, schemas, Delta tables without comments, few sample rows) from `catalog_spec`; verify Free Edition capabilities (warehouse, API/PAT, `COMMENT ON` permission, networking); define `MetadataProvider`; implement mock provider | 0 | SQL scripts generated from spec and tested; capability report written; mock provider passes unit tests; real vs simulated clearly documented |
+| **2** Ingestion & publishing | Validate and publish definitions | Excel validator (all error codes in `expected_results.json`); change preview; publisher with identifier validation, escaping, skip-unchanged, retries, logs, idempotency | 1 | Validator passes every validation case; publisher idempotent and escaping-safe on mock provider (and on Databricks if authorised) |
+| **3** PostgreSQL & sync | Serving layer | Docker Compose for PostgreSQL + pgvector; migrations; full + incremental sync with hashing; soft delete; mass-deletion guard; sync run log | 1 | Migrations apply from scratch; full + incremental sync tests pass; deletion guard tested |
+| **4** Full-stack app | Browse & search | Express + TypeScript API; React + Vite + Tailwind UI; catalog browse/search/filter/pagination; indexes | 3 | API integration tests pass; search p95 < 300 ms locally; UI shows catalog and details |
+| **5** Governance workflow | Controlled change | Auth (hashed passwords, JWT/session); RBAC; workflow state machine with transactions + concurrency control; approval → publish; audit | 2, 4 | Unauthorised approval impossible (tested); concurrent approvals safe (tested); full audit trail |
+| **6** Behaviour tracking | Activity data | Tracking API; recently viewed; popular datasets; load synthetic activity | 4, 5 | Events stored with session-derived identity; recent/popular endpoints tested |
+| **7** Recommendations | Personalisation | Rule-based; item/user CF with cold start; semantic; time-based held-out evaluation | 6 (+8 embeddings for semantic stage) | Precision@K/Recall@K reported on held-out data; permissions respected (tested) |
+| **8** Generative AI | RAG assistant | Chunking; embeddings (local/mock); pgvector; permission-aware retrieval; LLM (mock first); citations; evaluation on dataset F | 3, 5 | Retrieval recall@k and answer behaviour measured on 60 questions; restricted questions never leak (tested) |
+| **9** Testing, deployment, portfolio | Production-quality finish | Playwright E2E; GitHub Actions; Dockerfiles; Windows install guide; diagrams; interview material | all | CI green; app runs via Docker Compose; docs complete |
+
+## Phase 0 task list
+
+| # | Task | Status |
+|---|---|---|
+| 0.1 | Inspect environment (read-only) | Done |
+| 0.2 | Confirm requirements and decisions | Done (all recommendations accepted) |
+| 0.3 | `git init`, `.gitignore`, `.gitattributes`, `.env.example` | Done (not committed) |
+| 0.4 | Python venv + pinned `requirements-dev.txt` | Done |
+| 0.5 | CLAUDE.md, README.md, docs | Done |
+| 0.6 | `catalog_spec.py` + generators for datasets A–F | Done |
+| 0.7 | Data quality tests | Done — 35/35 passing |
+| 0.8 | Review and first commit | Waiting for approval |
+
+## Milestones
+
+| Milestone | Phases | Outcome |
+|---|---|---|
+| M1 Data foundations | 0–1 | Synthetic catalog and data, UC structure (mock and/or real) |
+| M2 Governed metadata | 2–3 | Validate → publish → sync to PostgreSQL |
+| M3 Usable product | 4–6 | Web app with catalog, workflow, tracking |
+| M4 Intelligent product | 7–8 | Recommendations and RAG assistant with evaluation |
+| M5 Portfolio ready | 9 | CI/CD, Docker, documentation, interview pack |

@@ -1,0 +1,51 @@
+user_id,username,department,role,email,created_at
+U001,danielle.johnson,Data & Analytics,Data Engineer,danielle.johnson@datahub-demo.example.com,2026-01-01T02:08:00Z
+U002,joshua.walker,Data & Analytics,Data Engineer,joshua.walker@datahub-demo.example.com,2026-01-08T07:35:00Z
+U003,jill.rhodes,Supply Chain,Business User,jill.rhodes@datahub-demo.example.com,2025-08-14T10:52:00Z
+U004,patricia.miller,Finance,Business User,patricia.miller@datahub-demo.example.com,2026-04-05T22:51:00Z
+U005,robert.robinson,Sales,Business User,robert.robinson@datahub-demo.example.com,2025-06-22T17:55:00Z
+U006,william.gonzalez,Finance,Business User,william.gonzalez@datahub-demo.example.com,2026-01-19T14:47:00Z
+U007,debra.gardner,Marketing,Business User,debra.gardner@datahub-demo.example.com,2026-03-23T22:54:00Z
+U008,jeffrey.lawrence,Logistics,Business User,jeffrey.lawrence@datahub-demo.example.com,2026-02-05T06:26:00Z
+U009,lisa.smith,Supply Chain,Business User,lisa.smith@datahub-demo.example.com,2025-12-08T09:43:00Z
+U010,linda.wolfe,Data Governance,Data Governance Officer,linda.wolfe@datahub-demo.example.com,2025-10-11T14:48:00Z
+U011,matthew.moore,IT,Administrator,matthew.moore@datahub-demo.example.com,2025-06-01T05:52:00Z
+U012,susan.rogers,Logistics,Business User,susan.rogers@datahub-demo.example.com,2025-08-14T18:20:00Z
+U013,christopher.davis,Product,Business User,christopher.davis@datahub-demo.example.com,2025-10-18T23:15:00Z
+U014,melanie.munoz,Supply Chain,Business User,melanie.munoz@datahub-demo.example.com,2025-06-25T14:58:00Z
+U015,lindsay.blair,Data & Analytics,Data Engineer,lindsay.blair@datahub-demo.example.com,2025-06-06T14:33:00Z
+U016,amanda.dudley,Marketing,Business User,amanda.dudley@datahub-demo.example.com,2025-07-28T09:28:00Z
+U017,nicholas.arnold,Data & Analytics,Data Engineer,nicholas.arnold@datahub-demo.example.com,2025-08-23T00:39:00Z
+U018,maria.montgomery,Product,Business User,maria.montgomery@datahub-demo.example.com,2025-08-04T23:57:00Z
+U019,michelle.ray,Product,Business User,michelle.ray@datahub-demo.example.com,2026-02-18T08:25:00Z
+U020,janet.williams,Data Governance,Data Governance Officer,janet.williams@datahub-demo.example.com,2025-07-06T11:44:00Z
+U021,jeremy.roberts,Sales,Business User,jeremy.roberts@datahub-demo.example.com,2026-01-24T11:15:00Z
+U022,jesse.garcia,Customer Service,Business User,jesse.garcia@datahub-demo.example.com,2025-12-16T21:55:00Z
+U023,cynthia.diaz,Data & Analytics,Data Engineer,cynthia.diaz@datahub-demo.example.com,2025-12-16T16:01:00Z
+U024,mitchell.clark,IT,Administrator,mitchell.clark@datahub-demo.example.com,2026-03-24T12:48:00Z
+U025,joseph.zuniga,Finance,Business User,joseph.zuniga@datahub-demo.example.com,2025-06-21T17:24:00Z
+U026,deborah.lynch,Data Governance,Data Governance Officer,deborah.lynch@datahub-demo.example.com,2025-08-27T11:40:00Z
+U027,george.daniel,Data Governance,Data Governance Officer,george.daniel@datahub-demo.example.com,2025-12-02T02:51:00Z
+U028,frank.gray,Data & Analytics,Data Engineer,frank.gray@datahub-demo.example.com,2026-02-21T10:22:00Z
+U029,veronica.bowman,Data & Analytics,Data Engineer,veronica.bowman@datahub-demo.example.com,2025-08-28T13:26:00Z
+U030,angela.cohen,Data Governance,Data Governance Officer,angela.cohen@datahub-demo.example.com,2026-01-05T09:50:00Z
+U031,megan.parsons,Finance,Business User,megan.parsons@datahub-demo.example.com,2025-10-13T06:40:00Z
+U032,antonio.stewart,Marketing,Business User,antonio.stewart@datahub-demo.example.com,2025-08-18T09:25:00Z
+U033,jason.hahn,Marketing,Business User,jason.hahn@datahub-demo.example.com,2025-05-20T00:31:00Z
+U034,nancy.edwards,Data Governance,Data Governance Officer,nancy.edwards@datahub-demo.example.com,2026-01-31T05:42:00Z
+U035,diana.foster,Logistics,Business User,diana.foster@datahub-demo.example.com,2025-08-23T02:36:00Z
+U036,robin.ellis,Data & Analytics,Data Engineer,robin.ellis@datahub-demo.example.com,2026-04-09T20:18:00Z
+U037,john.hoffman,Customer Service,Business User,john.hoffman@datahub-demo.example.com,2025-08-15T11:50:00Z
+U038,jose.richards,Marketing,Business User,jose.richards@datahub-demo.example.com,2026-03-11T15:50:00Z
+U039,rachael.ross,Finance,Business User,rachael.ross@datahub-demo.example.com,2026-05-13T05:23:00Z
+U040,whitney.hicks,IT,Administrator,whitney.hicks@datahub-demo.example.com,2025-11-15T13:16:00Z
+U041,brandon.rodriguez,Marketing,Business User,brandon.rodriguez@datahub-demo.example.com,2025-10-06T18:41:00Z
+U042,courtney.conner,Sales,Business User,courtney.conner@datahub-demo.example.com,2026-01-04T02:01:00Z
+U043,bryan.james,IT,Administrator,bryan.james@datahub-demo.example.com,2026-02-05T19:02:00Z
+U044,wendy.rice,Customer Service,Business User,wendy.rice@datahub-demo.example.com,2025-05-23T00:35:00Z
+U045,tasha.valencia,Logistics,Business User,tasha.valencia@datahub-demo.example.com,2025-11-20T04:31:00Z
+U046,alexander.le,Sales,Business User,alexander.le@datahub-demo.example.com,2025-05-31T18:59:00Z
+U047,erin.herrera,Sales,Business User,erin.herrera@datahub-demo.example.com,2025-06-25T05:42:00Z
+U048,daniel.graham,Customer Service,Business User,daniel.graham@datahub-demo.example.com,2025-08-10T03:24:00Z
+U049,shawn.mckay,Supply Chain,Business User,shawn.mckay@datahub-demo.example.com,2025-10-27T22:27:00Z
+U050,vincent.white,Finance,Business User,vincent.white@datahub-demo.example.com,2026-02-21T21:03:00Z

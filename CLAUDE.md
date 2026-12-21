@@ -1,0 +1,96 @@
+# CLAUDE.md — DataHub AI
+
+Persistent context for Claude Code. Read this first in every session.
+
+## What this project is
+
+DataHub AI is a **personal portfolio project**: an AI-enabled metadata management and data governance
+platform inspired by enterprise data catalogs (e.g. Microsoft Purview). It integrates (simulated)
+Databricks Unity Catalog metadata with a PostgreSQL serving layer and adds governance workflows,
+personalised dataset recommendations and a RAG-based metadata assistant.
+
+- **All data is synthetic and fictional.** No company data, internal code, credentials or proprietary datasets.
+- Unity Catalog (UC) is the **authoritative source** of published metadata; PostgreSQL is the
+  low-latency **serving** database for the application.
+- Current phase and status: see `docs/PROGRESS.md`.
+
+## The developer
+
+An experienced Data Engineer (Databricks, PySpark, SQL, Unity Catalog), new to React, Node.js,
+TypeScript, Docker, ML and GenAI. The goal is to *understand* every design decision well enough to
+explain it in technical interviews.
+
+- Code, documentation and UI: **English**.
+- Explanations to the developer in chat: **simplified Chinese**, keeping English technical terms,
+  with Data Engineering analogies.
+
+## Working rules (mandatory)
+
+1. Work on **one phase or one manageable feature at a time**. Never implement the whole project at once.
+2. Before changing anything, explain: what, why, how, files to create/modify, commands to run, how to test.
+   Then **wait for explicit approval**.
+3. Do not start the next phase until the current one meets its acceptance criteria (`docs/PROJECT_PLAN.md`)
+   and the developer confirms.
+4. **Git:** show the changes and propose a commit message before every commit. Never commit or push
+   without approval.
+5. Never delete files, rewrite Git history or run destructive commands without explicit approval.
+6. Explain any new dependency (what it does, why it is needed) before adding it.
+7. No paid cloud resources or paid APIs without approval. Never connect to the developer's employer's infrastructure.
+8. Clearly label features as **implemented**, **simulated** or **planned**. Never present the mock
+   Unity Catalog provider as a real Databricks integration.
+9. Never claim a test passed unless it was actually run and passed; report real output.
+10. Prefer simple, maintainable solutions. No unnecessary frameworks or microservices.
+11. At the end of each phase deliver the completion report: summary, files, important code, commands,
+    actual test results, limitations, security notes, commit message, concepts to learn,
+    five interview Q&As, next steps. Update `docs/PROGRESS.md` and the other relevant docs.
+
+## Security rules
+
+- Never commit secrets, API keys, passwords, tokens or `.env` files. Configuration goes in `.env`
+  (git-ignored); `.env.example` holds placeholders only.
+- Parameterised SQL only; never build SQL from user input by string concatenation.
+- Metadata publishing uses validated identifiers and escaped string literals only
+  (`COMMENT ON ... IS '<escaped>'`); never execute user-supplied SQL.
+- Derive user identity from the authenticated session, never from a user ID sent by the frontend.
+- Never store plaintext passwords. Never expose database credentials to the frontend.
+- The RAG assistant answers only from **authorised** retrieved metadata; it cannot run SQL or modify metadata.
+
+## Architecture constraints
+
+- Flow: Excel data dictionary → Python validation → approval workflow → publish to UC →
+  extract UC metadata → sync pipeline → PostgreSQL → Node.js REST API → React frontend.
+- One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
+  (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.
+- `MetadataProvider` interface: `mock` (local file-based UC simulation) now; `databricks` later.
+- PostgreSQL + pgvector run in Docker locally; the application itself is containerised only in Phase 9.
+- Embedding model and LLM provider are configurable; `mock` providers are the development default.
+- See `docs/ARCHITECTURE.md` and `docs/DECISIONS.md`.
+
+## Environment (Windows)
+
+- Python 3.14 project venv at `.venv` (recreate it if the folder is moved or renamed).
+- Node.js 24, npm 11, Git 2.55, Docker Desktop (must be started manually), Java 17.
+- PostgreSQL is **not** installed natively; it will run via Docker from Phase 3.
+- Shell: PowerShell. Paths may contain spaces; always quote them.
+
+## Common commands
+
+```powershell
+# Python environment
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements-dev.txt
+
+# Regenerate all synthetic data (deterministic)
+.\.venv\Scripts\python -m scripts.synthetic_data.generate_all --seed 42 --output-dir sample_data
+
+# Run tests
+.\.venv\Scripts\python -m pytest
+```
+
+## Conventions
+
+- Python: type hints, small pure functions, `pathlib`, no `datetime.now()` in generators (use `REFERENCE_TIME`).
+- Synthetic data is generated **only** from `scripts/synthetic_data/catalog_spec.py` (single source of truth).
+  After changing a generator, regenerate `sample_data/` — a test fails if committed data is stale.
+- Generated text files use LF line endings (`.gitattributes`).
+- Create directories progressively; do not add empty modules for future phases.
