@@ -32,7 +32,7 @@ def test_end_to_end_governed_flow(capsys, test_db_env, baseline_snapshot):
     snap = ("--mock-snapshot", str(baseline_snapshot))
 
     code, out, _ = run(capsys, "db", "migrate")
-    assert code == 0 and "Applied 11 migration(s)" in out and test_db_env.password not in out
+    assert code == 0 and "Applied 12 migration(s)" in out and test_db_env.password not in out
     assert run(capsys, "db", "migrate")[1].strip().endswith("is up to date.")
 
     code, out, _ = run(capsys, *snap, "sync", "--mode", "full", "--json")
@@ -127,3 +127,25 @@ def test_missing_database_settings_exit_2(capsys, monkeypatch):
     monkeypatch.setenv("POSTGRES_PASSWORD", "")
     code, _, err = run(capsys, "db", "migrate")
     assert code == 2 and "POSTGRES_PASSWORD" in err
+
+
+@pytest.mark.integration
+def test_activity_load_sample_and_purge(capsys, test_db_env, baseline_snapshot, monkeypatch):
+    run(capsys, "db", "migrate")
+    run(capsys, "--mock-snapshot", str(baseline_snapshot), "sync", "--mode", "full")
+    monkeypatch.setenv("DEMO_USER_PASSWORD", "cli-test-password-42")
+    run(capsys, "users", "load", str(REPO_ROOT / "sample_data" / "users.csv"), "--insecure-fast-hash")
+    activity_csv = str(REPO_ROOT / "sample_data" / "user_activity.csv")
+
+    code, out, _ = run(capsys, "activity", "load-sample", activity_csv, "--json")
+    first = json.loads(out)
+    assert code == 0 and first["loaded"] > 9000 and first["shiftDays"] > 0
+    code, out, _ = run(capsys, "activity", "load-sample", activity_csv)
+    assert code == 0 and "0 event(s) loaded" in out and f"skipped {first['loaded']:>6}: already loaded" in out
+
+    code, out, _ = run(capsys, "activity", "purge", "--older-than-days", "365", "--dry-run", "--json")
+    assert code == 0 and json.loads(out)["events"] == 0 and json.loads(out)["dryRun"] is True
+    code, out, _ = run(capsys, "activity", "purge", "--older-than-days", "30")
+    assert code == 0 and "deleted" in out
+    code, _, err = run(capsys, "activity", "purge", "--older-than-days", "0")
+    assert code == 2 and "at least 1" in err

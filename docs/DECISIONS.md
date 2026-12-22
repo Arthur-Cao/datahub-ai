@@ -345,3 +345,37 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Consequences:** publishing is asynchronous: an approval shows `PENDING_PUBLISH` until the batch job runs (manually
   or on a schedule; no scheduler yet). The file-based mock provider is single-writer, so concurrent workers are tested
   with a serialised wrapper; `SKIP LOCKED` matters for the real provider.
+
+## ADR-031 Behaviour tracking: session identity, minimal events, retention — Accepted (Phase 6)
+- **Decision:** `user_activity` (migration 012) stores one row per search, table view, column view or recommendation
+  click. It feeds "recently viewed", "popular datasets" and the Phase 7 recommendation job.
+  1. **Identity from the session only:** `POST /api/activity` takes `{ actionType, fullName | keyword }`; the user is
+     `currentUser(res)`. The body schema is strict, so a `userId` field is a 400, not silently ignored.
+  2. **Minimal data (NFR9):** event type, object name or search keyword, time. No IP address, user agent, URL or
+     business records. Keywords are normalised (trimmed, lower case, single spaces, ≤ 100 characters) in the API and
+     checked again by a `CHECK` constraint. Per-type `CHECK`s make every row carry exactly the fields its type needs.
+  3. **Validated against the catalog:** the object must exist (404 otherwise). A column view of a RESTRICTED column
+     by someone who may not read it is accepted but **not stored** (ADR-009): it must not feed recommendations.
+  4. **Duplicates:** the same event within 30 s is recorded once, checked under a per-user advisory lock
+     (`pg_advisory_xact_lock`), so racing requests (double clicks, React StrictMode) cannot both insert. The browser
+     also skips an identical event sent in the last 5 s.
+  5. **Fire-and-forget UI:** tracking uses `fetch(..., { keepalive: true })`; a failure never shows an error. A search
+     is tracked once its term has stayed in the URL for 1.5 s, so partial terms typed on the way are not recorded.
+  6. **Popular = distinct viewers, aggregates only:** ranked by distinct users (then views) of `VIEW_TABLE` events in
+     the last N days (default 30); a table seen by fewer than 2 people is not listed. "Recently viewed" returns only
+     the caller's own tables.
+  7. **Retention:** not append-only (unlike `audit_logs`): behaviour data is personal data. The API role has
+     `SELECT, INSERT` only; `activity purge --older-than-days N` (CLI, table owner, default 365) deletes old events and
+     writes an `ACTIVITY_PURGED` audit row with the count.
+  8. **Sample data:** `activity load-sample` loads `user_activity.csv` (staging table + `COPY` + one `INSERT … SELECT`,
+     idempotent on the event id) and shifts all timestamps by whole days so the last event is yesterday; `--no-shift`
+     keeps the originals.
+- **Measured (50k objects, 200k events, host CPU ~70 %):** `count(DISTINCT user_id)` sorted every event on text keys and
+  spilled to disk (365 days: 770 ms in the database). Two hash aggregations (per table and user, then per table) take
+  ~100–170 ms median uncached. Because the result is the same for everyone, the API caches it for 60 s (single-flight);
+  cached HTTP p95 8–12 ms. "Recently viewed" p95 26 ms.
+- **Alternatives:** client-sent user id (spoofable); logging every request server-side (more data than needed, and
+  not what the user looked at); a materialized view of popularity (needs a scheduler for a list that tolerates a minute
+  of staleness); an analytics service or event stream (another component, ADR-003).
+- **Consequences:** popular lists can be up to 60 s old, per API process. Keywords are free text and may contain
+  personal data typed by a user; retention bounds how long it is kept. No per-user rate limit beyond deduplication.

@@ -9,7 +9,10 @@ This script builds a separate database (POSTGRES_BENCH_DB, default `datahub_benc
 Definitions exist for ~92 % of objects; UC comments equal the definition for most, are missing or differ for the
 rest, so every reconciliation status occurs. Data is written with COPY (bulk load) and the search view is refreshed.
 
-Usage:  python -m scripts.bench.seed_bench_db [--tables-per-schema 50] [--columns-per-table 24]
+Behaviour data (Phase 6): 200 synthetic users without a password plus the bench user, and --activity-events events
+(default 200,000) over the last 180 days. Table popularity is skewed (a few tables get most views), like real usage.
+
+Usage:  python -m scripts.bench.seed_bench_db [--tables-per-schema 50] [--columns-per-table 24] [--activity-events N]
 WARNING: resets the `public` schema of the benchmark database (never the application or test database).
 """
 
@@ -19,6 +22,7 @@ import argparse
 import os
 import random
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -129,11 +133,56 @@ def seed(conn, tables_per_schema: int, columns_per_table: int, rng: random.Rando
             "column_definitions": len(column_defs)}
 
 
+ACTIVITY_USERS = 200
+ACTIVITY_DAYS = 180
+# Share of each event type, roughly as in sample_data/user_activity.csv.
+ACTION_WEIGHTS = (("VIEW_COLUMN", 50), ("VIEW_TABLE", 33), ("SEARCH", 15), ("CLICK_RECOMMENDATION", 2))
+
+
+def seed_activity(conn, n_events: int, rng: random.Random) -> int:
+    """Synthetic users (no password: they cannot sign in) and behaviour events, bulk-loaded with COPY."""
+    with conn.transaction():
+        with conn.cursor().copy("COPY users (user_id, username, department, role, email) FROM STDIN") as cp:
+            for i in range(1, ACTIVITY_USERS + 1):
+                cp.write_row((f"BU{i:04d}", f"bench.user{i:04d}", "Benchmark", "BUSINESS_USER",
+                              f"bench.user{i:04d}@datahub-demo.example.com"))
+        user_ids = [f"BU{i:04d}" for i in range(1, ACTIVITY_USERS + 1)] + [BENCH_USER["user_id"]]
+        tables = conn.execute("SELECT s.catalog_name, s.schema_name, t.table_name FROM uc_tables t "
+                              "JOIN uc_schemas s USING (schema_id) ORDER BY t.full_name").fetchall()
+        columns: dict[tuple, list[str]] = {}
+        for cat, sch, tbl, col in conn.execute(
+                "SELECT s.catalog_name, s.schema_name, t.table_name, c.column_name FROM uc_columns c "
+                "JOIN uc_tables t USING (table_id) JOIN uc_schemas s USING (schema_id)"):
+            columns.setdefault((cat, sch, tbl), []).append(col)
+        # Zipf-like popularity: table k gets weight 1/k (after a shuffle, so it is not alphabetical).
+        rng.shuffle(tables)
+        table_weights = [1 / k for k in range(1, len(tables) + 1)]
+        actions, action_weights = zip(*ACTION_WEIGHTS)
+        span = ACTIVITY_DAYS * 86_400
+        (now,) = conn.execute("SELECT now()").fetchone()
+        with conn.cursor().copy("COPY user_activity (user_id, action_type, catalog_name, schema_name, table_name, "
+                                "column_name, search_keyword, occurred_at) FROM STDIN") as cp:
+            picked_actions = rng.choices(actions, action_weights, k=n_events)
+            picked_tables = rng.choices(tables, table_weights, k=n_events)
+            for action, table in zip(picked_actions, picked_tables):
+                when = now - timedelta(seconds=rng.randrange(span))
+                user = rng.choice(user_ids)
+                if action == "SEARCH":
+                    row = (user, action, None, None, None, None, f"{rng.choice(NOUNS)} {rng.choice(SUFFIXES)}")
+                elif action == "VIEW_COLUMN":
+                    row = (user, action, *table, rng.choice(columns[table]), None)
+                else:
+                    row = (user, action, *table, None, None)
+                cp.write_row((*row, when))
+    return n_events
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tables-per-schema", type=int, default=50)
     parser.add_argument("--columns-per-table", type=int, default=24)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--activity-events", type=int, default=200_000)
     args = parser.parse_args(argv)
 
     load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
@@ -158,6 +207,11 @@ def main(argv: list[str] | None = None) -> int:
         demo_pw = os.environ.get("DEMO_USER_PASSWORD", "")
         if demo_pw:     # the benchmark signs in as this Business User (default hash cost, like a real account)
             load_users(conn, [BENCH_USER], initial_password=demo_pw, reset_passwords=True)
+        else:
+            conn.execute("INSERT INTO users (user_id, username, department, role, email) VALUES "
+                         "(%(user_id)s, %(username)s, %(department)s, %(role)s, %(email)s)", BENCH_USER)
+        counts["activity_events"] = seed_activity(conn, args.activity_events, random.Random(args.seed))
+        conn.execute("ANALYZE user_activity")
         objects = conn.execute("SELECT count(*) FROM catalog_search").fetchone()[0]
     print(f"Seeded {settings.describe()}: {counts} -> {objects} searchable objects")
     return 0

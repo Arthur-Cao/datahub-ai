@@ -103,7 +103,12 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 5c.1 | Migration 011 `metadata_publish_jobs`, `PENDING_PUBLISH` status; outbox insert in the approval transaction | Done (ADR-030) |
 | 5c.2 | `publish-approved` batch job (`SKIP LOCKED`, backoff, superseded/unchanged, request status, audit, sync); `publish-jobs enqueue-unsynced` | Done |
 | 5c.3 | API list/retry endpoints; UI publish status and Publishing page | Done |
-| 5c.4 | Retire Excel `publish --apply`; tests, measurements, review and commit | Done — 280 / 141 / 35 passed; commit waiting for approval |
+| 5c.4 | Retire Excel `publish --apply`; tests, measurements, review and commit | Done — 280 / 141 / 35 passed (`1b556f7`) |
+| 6.1 | Migration 012 `user_activity` (per-type CHECKs, normalised keywords, insert-only API grants) | Done (ADR-031) |
+| 6.2 | `POST /api/activity` (session identity, validation, RESTRICTED rule, 30 s dedupe), `GET /api/activity/recent`, `/popular` | Done |
+| 6.3 | UI tracking (fire-and-forget) and "Recently viewed" / "Popular" panels | Done |
+| 6.4 | `activity load-sample` (time shift, idempotent) and `activity purge` (retention) | Done — 10,008 events loaded |
+| 6.5 | Tests, benchmark (200k events), review and commit | Tests done — 298 / 161 / 42 passed; commit pending |
 
 ## Milestones
 

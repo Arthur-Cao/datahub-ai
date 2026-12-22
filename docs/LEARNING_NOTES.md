@@ -295,3 +295,43 @@ If the worker dies after writing UC but before committing, the job runs again �
 Two approvals of the same column before the worker runs: the second marks the first job `SUPERSEDED`; the worker also
 checks the definition version before writing. Only the newest text reaches UC — like keeping only the latest row per
 key in an SCD1 merge.
+
+## Phase 6
+
+### Identity from the session, never from the payload
+The tracking body is `{ actionType, fullName | keyword }`; the user is whoever owns the session cookie. The schema is
+`strict()`, so a `userId` field is rejected (400) rather than silently ignored — a client that sends one has a bug or
+is probing. Same principle as a Databricks job writing `current_user()` instead of trusting a column in the input.
+
+### Minimal data, enforced by the schema
+NFR9 is turned into constraints: per-type `CHECK`s (a SEARCH row has a keyword and no table, a VIEW_COLUMN row has all
+four names), a normalised keyword `CHECK`, and no columns for IP, user agent or URL. Like a curated (silver) table that
+keeps only the columns the gold layer needs.
+
+### Deduplication under concurrency: advisory locks
+"Insert unless the same event exists in the last 30 s" is a check-then-act race: two requests can both see "no row".
+`pg_advisory_xact_lock(hash(user_id))` serialises one user's inserts for the length of a tiny transaction; other users
+are not affected. A unique index cannot express "within 30 seconds", so the lock is the simple tool here.
+
+### Staging + merge for a bulk load
+`activity load-sample` COPYs the CSV into a temporary table, marks bad rows with a reason in one `UPDATE … CASE`, then
+inserts the good rows in one `INSERT … SELECT … ON CONFLICT DO NOTHING`. One transaction, set-based, idempotent on the
+event id — the same shape as a bronze → silver `MERGE` with a quarantine column.
+
+### Reading a query plan: sort vs hash aggregation
+`count(DISTINCT x) GROUP BY y` makes PostgreSQL sort all rows by (y, x); with text keys and a 4 MB `work_mem` that
+spilled to disk at 66k rows (770 ms). Aggregating twice (`GROUP BY y, x`, then `GROUP BY y`) lets the planner use two
+hash aggregates (~170 ms). In Spark terms: avoiding a big sort-based shuffle by pre-aggregating.
+
+### Cache what is the same for everyone
+"Popular datasets" does not depend on who asks and tolerates a minute of staleness, so the API caches it for 60 s
+(single-flight: concurrent misses share one query). Per-user data ("recently viewed") is not cached.
+
+### Fire-and-forget tracking in the browser
+`fetch(..., { keepalive: true })` lets a request finish even if the user navigates away; errors are swallowed so
+analytics can never break the page. React StrictMode runs effects twice in development, so the client also skips an
+identical event sent in the last few seconds; the server-side check is the real guarantee.
+
+### Retention is part of privacy
+Behaviour data is personal data. Unlike the audit log (append-only), `user_activity` can be purged:
+`activity purge --older-than-days 365`, run by the table owner and audited with the count only.

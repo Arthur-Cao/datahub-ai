@@ -7,11 +7,18 @@ import { useCan } from "../auth";
 import { SensitivityBadge, StatusBadge, statusHelp } from "../components/Badges";
 import { ErrorMessage, Loading, RestrictedNote } from "../components/Feedback";
 import { formatDateTime } from "../hooks";
+import { useTrack } from "../tracking";
 
 export function TablePage() {
   const { fullName = "" } = useParams();
   const { hash } = useLocation();
   const query = useQuery({ queryKey: ["table", fullName], queryFn: () => api.table(fullName), retry: false });
+
+  // Behaviour tracking (Phase 6): the table once it has loaded, and the column a deep link points to.
+  const column = hash.startsWith("#col-")
+    ? query.data?.columns.find((c) => c.columnName === hash.slice("#col-".length)) : undefined;
+  useTrack(query.data ? { actionType: "VIEW_TABLE", fullName: query.data.table.fullName } : null);
+  useTrack(column ? { actionType: "VIEW_COLUMN", fullName: column.fullName } : null);
 
   // Deep link from a column search result: scroll to and highlight that column.
   useEffect(() => {

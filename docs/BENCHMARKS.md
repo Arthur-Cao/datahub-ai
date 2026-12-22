@@ -14,6 +14,25 @@ with `enable_indexscan = off, enable_bitmapscan = off` for the session to show w
 The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
 objects (28 %) — a deliberately harsh case; real definitions are far more varied.
 
+### Phase 6: behaviour endpoints (migration 012, 2026-12-22) — measured with 200,000 events
+
+The seed script now also creates 200 users and 200,000 events over 180 days (Zipf-like table popularity; ~33 %
+`VIEW_TABLE`), and `npm run bench` adds three scenarios. Host CPU was at ~70 % from other software during these runs.
+
+| Scenario (with indexes) | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|
+| recently viewed (own events, ~1,000 for the bench user) | 13.9 | 25.7 | 92.3 |
+| popular datasets, 30 days (cached 60 s) | 4.5 | 12.0 | 36.0 |
+| popular datasets, 365 days (cached 60 s) | 4.5 | 8.0 | 16.5 |
+| all 720 requests (incl. search scenarios) | 11.4 | 77.3 | 211.7 |
+
+The cached figures are mostly cache hits (the run is shorter than the TTL); the cost of a miss is the database query.
+First version, measured in the database with `EXPLAIN ANALYZE`: `count(DISTINCT user_id) … GROUP BY table` **sorted
+every event on four text keys** — 98 ms for 30 days (10,926 events), 768 ms for 365 days (65,967 events, external merge
+sort, 4 MB on disk with `work_mem` 4 MB); over HTTP, uncached, p95 283 ms and 1,215 ms. Fix (ADR-031): two hash
+aggregations (per table and user, then per table) — 10 runs each: 30 days median 98 ms (52–210), 365 days median
+166 ms (117–267) — plus the 60 s cache, because the list is the same for every user.
+
 ### Re-check after Phase 5c (migration 011, 2026-12-22) — NFR1 still met, noisy run
 
 Migration 011 adds a `PENDING_PUBLISH` branch (an `EXISTS` on `metadata_publish_jobs`) to the reconciliation views that

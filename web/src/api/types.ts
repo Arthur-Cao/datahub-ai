@@ -157,3 +157,21 @@ export interface Overview {
   lastSync: SyncRun | null;
   lastSuccessfulSync: SyncRun | null;
 }
+
+/** Behaviour events (mirrors api/src/activity/routes.ts). The user is never sent: the API takes it from the session. */
+export type ActivityEvent =
+  | { actionType: "SEARCH"; keyword: string }
+  | { actionType: "VIEW_TABLE" | "VIEW_COLUMN" | "CLICK_RECOMMENDATION"; fullName: string };
+
+export interface ActivityTable {
+  fullName: string;
+  catalogName: string;
+  schemaName: string;
+  tableName: string;
+  businessName: string | null;
+  dataDomain: string | null;
+  syncStatus: SyncStatus;
+}
+export interface RecentTable extends ActivityTable { lastViewedAt: string }
+export interface PopularTable extends ActivityTable { viewers: number; views: number }
+export interface PopularList { days: number; minViewers: number; items: PopularTable[] }

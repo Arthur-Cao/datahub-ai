@@ -19,8 +19,8 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 2 | Data dictionary ingestion, validation, publishing | Complete — publishing runs on the Simulated provider only |
 | 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | Complete — sync source is the Simulated provider |
 | 4 | React frontend + Node.js REST API, metadata browsing | Complete — search API (p95 < 100 ms at 50k objects) and catalog UI |
-| 5 | Authentication, approval workflow, audit | **In review** — sign-in, roles and audit log (5a), change requests and approval (5b), publishing approved definitions through a job queue to the Simulated provider (5c) |
-| 6 | User behaviour tracking | Planned |
+| 5 | Authentication, approval workflow, audit | Complete — sign-in, roles and audit log (5a), change requests and approval (5b), publishing approved definitions through a job queue to the Simulated provider (5c) |
+| 6 | User behaviour tracking | Implemented — tracking API, recently viewed, popular datasets, sample activity, retention purge |
 | 7 | Recommendation engine | Planned |
 | 8 | Generative AI metadata assistant (RAG) | Planned |
 | 9 | Testing, CI/CD, packaging, portfolio material | Planned |
@@ -94,6 +94,7 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai db create-api-role
 .\.venv\Scripts\python -m datahub_ai users load sample_data\users.csv   # password: DEMO_USER_PASSWORD in .env
 .\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data\approval_requests.csv   # optional
+.\.venv\Scripts\python -m datahub_ai activity load-sample sample_data\user_activity.csv   # optional: behaviour data
 npm install
 npm run dev                                   # open http://127.0.0.1:5173 and sign in, e.g. as jill.rhodes
 
@@ -118,10 +119,11 @@ datahub_ai/definitions/   Governed definitions (master business metadata) import
 datahub_ai/sync/          UC structure sync (watermark, hashes, soft delete, guard) and reconciliation
 datahub_ai/auth/          Password hashing, user loading
 datahub_ai/workflow/      Sample change-request loader
+datahub_ai/activity/      Sample behaviour loader and retention purge
 datahub_ai/cli.py         python -m datahub_ai validate | publish | publish-approved | publish-jobs | db | definitions |
-                          sync | reconcile | users | change-requests
-api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs; tests, benchmark
-web/                      UI (React + Vite + Tailwind): catalog, sign-in, requests, publishing; page tests
+                          sync | reconcile | users | change-requests | activity
+api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs, activity; tests, benchmark
+web/                      UI (React + Vite + Tailwind): catalog, sign-in, requests, publishing, tracking; page tests
 db/migrations/            Numbered SQL migrations (PostgreSQL 17 + pgvector)
 docker-compose.yml        Local PostgreSQL (loopback only)
 scripts/synthetic_data/   Synthetic data generators (catalog_spec.py is the single source of truth)

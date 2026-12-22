@@ -1,6 +1,6 @@
 import type {
-  ChangeRequest, CurrentUser, ObjectType, Overview, PublishJobList, PublishJobStatus, RequestList, RequestStatus,
-  SearchParams, SearchResult, SyncRun, TableDetail,
+  ActivityEvent, ChangeRequest, CurrentUser, ObjectType, Overview, PopularList, PublishJobList, PublishJobStatus,
+  RecentTable, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
 } from "./types";
 
 export class ApiError extends Error {
@@ -11,14 +11,16 @@ export class ApiError extends Error {
 
 /** Same-origin requests only (the Vite proxy forwards /api), so the session cookie is sent automatically. */
 async function request<T>(method: "GET" | "POST" | "PATCH", path: string,
-                          { params = {}, body }: { params?: Record<string, string | number | undefined>; body?: unknown } = {}): Promise<T> {
+                          { params = {}, body, keepalive }: { params?: Record<string, string | number | undefined>;
+                                                              body?: unknown; keepalive?: boolean } = {}): Promise<T> {
   const url = new URL(path, window.location.origin);
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== "") url.searchParams.set(key, String(value));
   }
   const headers: Record<string, string> = { Accept: "application/json" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+                                 ...(keepalive ? { keepalive } : {}) });
   if (res.status === 204) return undefined as T;
   const json: unknown = await res.json().catch(() => null);
   if (!res.ok) {
@@ -63,4 +65,9 @@ export const api = {
   publishJobs: (p: { status?: PublishJobStatus; page?: number }) => get<PublishJobList>("/api/publish-jobs", { ...p }),
   retryPublishJob: (id: number) =>
     request<{ jobId: number; status: string }>("POST", `/api/publish-jobs/${id}/retry`, { body: {} }),
+
+  /** keepalive: the request completes even if the user navigates away straight after. */
+  track: (event: ActivityEvent) => request<void>("POST", "/api/activity", { body: event, keepalive: true }),
+  recentTables: (limit = 8) => get<{ items: RecentTable[] }>("/api/activity/recent", { limit }),
+  popularTables: (days = 30, limit = 8) => get<PopularList>("/api/activity/popular", { days, limit }),
 };

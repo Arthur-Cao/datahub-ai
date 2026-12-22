@@ -13,6 +13,8 @@ Usage (from the repository root):
     python -m datahub_ai users load <users.csv> [--reset-passwords] [--insecure-fast-hash]
     python -m datahub_ai users set-password <username> [--password-stdin]
     python -m datahub_ai change-requests load-sample <approval_requests.csv> [--json]
+    python -m datahub_ai activity load-sample <user_activity.csv> [--no-shift] [--json]
+    python -m datahub_ai activity purge [--older-than-days N] [--dry-run] [--json]
 
 `publish` only previews what a data dictionary would change (dry run). Unity Catalog comments are
 written only by `publish-approved`, from approved governed definitions (ADR-030); only the
@@ -21,6 +23,7 @@ definitions; afterwards definitions change through approved change requests (ADR
 `publish-jobs enqueue-unsynced` queues the definitions that were never published.
 Database settings come from the environment or the git-ignored .env file. `users load` gives new
 users the password in DEMO_USER_PASSWORD (from .env); passwords are never printed.
+`activity purge` deletes behaviour events past the retention period (default 365 days).
 
 Exit codes: 0 = success, 1 = validation errors / failed or aborted run / failed items,
 2 = configuration or connection problem.
@@ -34,11 +37,13 @@ import json
 import logging
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
 from dotenv import load_dotenv
 
+from datahub_ai.activity import DEFAULT_RETENTION_DAYS, load_sample_activity, purge_activity
 from datahub_ai.auth import (DEFAULT_COST, INSECURE_FAST_COST, check_password_policy, load_users, read_users_csv,
                              set_password)
 from datahub_ai.db import (READONLY_GROUP, WORKFLOW_GROUP, DbConfigError, DbSettings, MigrationError, connect,
@@ -272,6 +277,42 @@ def cmd_change_requests_load_sample(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_activity_load_sample(args: argparse.Namespace) -> int:
+    if not args.file.is_file():
+        raise ConfigError(f"file not found: {args.file}")
+    reference = None if args.no_shift else datetime.now(UTC)
+    with connect(_db_settings()) as conn:
+        try:
+            report = load_sample_activity(conn, args.file, reference=reference)
+        except ValueError as e:
+            raise ConfigError(str(e)) from e
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+        return 0
+    print(f"Sample activity from {args.file.name}: {report.loaded} event(s) loaded")
+    if report.loaded:
+        print(f"  timestamps shifted by {report.shift_days} day(s): "
+              f"{report.first_event:%Y-%m-%d} .. {report.last_event:%Y-%m-%d}")
+    for reason, n in report.skipped.items():
+        print(f"  skipped {n:>6}: {reason}")
+    return 0
+
+
+def cmd_activity_purge(args: argparse.Namespace) -> int:
+    with connect(_db_settings()) as conn:
+        try:
+            report = purge_activity(conn, args.older_than_days, dry_run=args.dry_run)
+        except ValueError as e:
+            raise ConfigError(str(e)) from e
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        verb = "would delete" if report.dry_run else "deleted"
+        print(f"Activity older than {report.older_than_days} day(s) (before {report.cutoff:%Y-%m-%d %H:%M %Z}): "
+              f"{verb} {report.events} event(s).")
+    return 0
+
+
 def cmd_definitions_import(args: argparse.Namespace) -> int:
     result = validate_dictionary(args.file, make_provider(args.mock_snapshot))
     with connect(_db_settings()) as conn:
@@ -393,6 +434,21 @@ def build_parser() -> argparse.ArgumentParser:
     cl.add_argument("file", type=Path)
     cl.add_argument("--json", action="store_true", help="machine-readable output")
     cl.set_defaults(func=cmd_change_requests_load_sample)
+
+    a = sub.add_parser("activity", help="user behaviour events (Phase 6)").add_subparsers(
+        dest="activity_command", required=True)
+    al = a.add_parser("load-sample", help="load sample behaviour events (idempotent)")
+    al.add_argument("file", type=Path)
+    al.add_argument("--no-shift", action="store_true",
+                    help="keep the original timestamps (default: move them so the last event is yesterday)")
+    al.add_argument("--json", action="store_true", help="machine-readable output")
+    al.set_defaults(func=cmd_activity_load_sample)
+    ap = a.add_parser("purge", help="delete behaviour events older than the retention period")
+    ap.add_argument("--older-than-days", type=int, default=DEFAULT_RETENTION_DAYS,
+                    help=f"retention in days (default: {DEFAULT_RETENTION_DAYS})")
+    ap.add_argument("--dry-run", action="store_true", help="only count the events that would be deleted")
+    ap.add_argument("--json", action="store_true", help="machine-readable output")
+    ap.set_defaults(func=cmd_activity_purge)
 
     d = sub.add_parser("definitions", help="governed business definitions (master data)").add_subparsers(
         dest="definitions_command", required=True)

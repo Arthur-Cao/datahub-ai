@@ -4,9 +4,14 @@ _Last updated: 2026-12-22_
 
 ## Current phase
 
-**Phase 5 — Governance workflow: all three steps implemented; 5c awaiting review and commit.** **5a** sign-in + roles
+**Phase 6 — Behaviour tracking: implemented, awaiting commit.** Acceptance criteria (PROJECT_PLAN), all tested:
+events are stored with session-derived identity (a `userId` in the body is a 400; anonymous calls 401); the recent and
+popular endpoints are tested (own events only; ranking by distinct viewers within the window, ≥ 2 viewers); synthetic
+activity loads (10,008 events, idempotent).
+
+**Phase 5 — Governance workflow: complete** (5c committed `1b556f7`). **5a** sign-in + roles
 (committed `ee6e20a`), **5b** change requests + approval + audit (committed `dfb9d45`), **5c** publishing approved
-definitions through a job queue (implemented). Acceptance criteria, all tested: unauthorised approval impossible
+definitions through a job queue (committed `1b556f7`). Acceptance criteria, all tested: unauthorised approval impossible
 (Business User, Data Engineer, Administrator and the requester all refused, also by a database CHECK); concurrent
 approvals safe (two reviewers at the same moment → exactly one 200 and one 409, definition version +1 once); full
 audit trail (every create/submit/withdraw/approve/reject audited with actor, approvals with before/after values;
@@ -15,7 +20,29 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 5c (2026-12-22, not yet committed)
+### Phase 6 (implemented 2026-12-22, not yet committed)
+- **[Implemented]** Migration `012_user_activity`: one row per search, table view, column view or recommendation click;
+  per-type CHECKs, normalised keyword CHECK, `source` UI/SAMPLE with a unique `external_ref`; API grants
+  `SELECT, INSERT` only (ADR-031).
+- **[Implemented]** API `POST /api/activity` (identity from the session; strict body; object must exist; RESTRICTED
+  column views by Business Users not stored; same event within 30 s recorded once under a per-user advisory lock),
+  `GET /api/activity/recent` (own tables), `GET /api/activity/popular?days=` (distinct viewers, ≥ 2, cached 60 s).
+- **[Implemented]** UI: fire-and-forget tracking (`keepalive`, errors ignored, 5 s client-side duplicate skip) of table
+  views, deep-linked column views and settled search terms; "Recently viewed" and "Popular in the last 30 days" panels
+  on the catalog start page. `CLICK_RECOMMENDATION` is accepted by the API; the UI sends it from Phase 7 **[Planned]**.
+- **[Implemented]** CLI `activity load-sample` (COPY into a staging table, classify in SQL, one insert; idempotent;
+  timestamps shifted by whole days so the last event is yesterday, `--no-shift` to keep them) and `activity purge
+  --older-than-days N` (default 365, `--dry-run`, audited).
+- Benchmark seed adds 200 users and 200,000 events; `npm run bench` measures recent and popular.
+- Local database: migrated to 012; sample activity loaded (10,008 events, shifted 21 days: 2026-06-25 .. 2026-12-21);
+  smoke test against the dev API (view, duplicate, normalised search, forged `userId` → 400, anonymous → 401).
+- Tests (run 2026-12-22, sequentially): Python **298 passed** (18 new: loader, skip rules, CHECKs, purge, CLI); API
+  **161 passed** (20 new); web **42 passed** (7 new); `tsc --noEmit` clean; `npm run build:web` OK; `npm audit` 0.
+- Measured on datahub_bench (50k objects, 200k events, host CPU ~70 %): recently viewed p95 26 ms; popular uncached
+  ~100–170 ms median in the database (was 770 ms for 365 days with `count(DISTINCT)` before the rewrite), cached HTTP
+  p95 8–12 ms.
+
+### Phase 5c (committed `1b556f7`, 2026-12-22)
 - **[Implemented]** Migration `011_publish_jobs`: `metadata_publish_jobs` (one pending job per object, backoff
   columns, replaced comment), reconciliation status `PENDING_PUBLISH` (views replaced in place), narrow API grants (ADR-030).
 - **[Implemented]** Transactional outbox: the approval inserts the publish job in the same transaction and supersedes an
@@ -237,11 +264,16 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - Mock UC starts with baseline comments; a real workspace starts without comments (ADR-012).
 - Python 3.14 compatibility of sentence-transformers (Phase 8) and PySpark (only if a phase needs it) is not yet
   verified (ADR-010).
+- Behaviour tracking: "popular" results can be up to 60 s old (cache per API process); search keywords are free text
+  and may contain personal data typed by a user (bounded by `activity purge`, run by hand, no scheduler); no per-user
+  rate limit beyond the 30 s duplicate check; `POST /api/activity` was not load-tested.
+- Popular counts only `VIEW_TABLE` events; column views count towards "recently viewed" but not popularity.
 - Reproducibility is guaranteed for the pinned library versions; upgrading Faker/NumPy may change outputs
   (the freshness test will detect this).
 
 ## Next steps
 
-1. Developer review, demo and commit of Phase 5c; Phase 5 completion report.
-2. Phase 6 — user behaviour tracking (after approval).
-3. Optional, any time: run capability checks C1–C10 and record the results.
+1. Review and commit Phase 6.
+2. Phase 7 — recommendation engine (after approval).
+3. Optional, any time: re-run the benchmark on an idle machine.
+4. Optional, any time: run capability checks C1–C10 and record the results.

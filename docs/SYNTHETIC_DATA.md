@@ -53,6 +53,11 @@ derived as the highest classification of its columns.
 Note: `column_name` was added to the requested activity fields so that VIEW_COLUMN events identify the column
 (see DECISIONS.md, ADR-007). SEARCH events have a keyword and no table.
 
+Loading (Phase 6, ADR-031): `python -m datahub_ai activity load-sample sample_data/user_activity.csv` stores the events
+in `user_activity`. The file ends on 2026-11-30 (`REFERENCE_TIME`); by default the loader moves every event by the same
+whole number of days so the last one falls on the day before the load (time of day kept; `--no-shift` keeps the
+original timestamps). The CSV itself is not changed. All 10,008 events pass the loader's rules (no skips).
+
 ### D. Approval requests — rules
 Requesters are Business Users/Data Engineers (weighted by department affinity to the domain); approvers are Data
 Governance Officers; DRAFT has no `submitted_at`; DRAFT/PENDING have no approver/review; `reviewed_at > submitted_at`;

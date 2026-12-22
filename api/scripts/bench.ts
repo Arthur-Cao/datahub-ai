@@ -1,5 +1,5 @@
 /**
- * Search latency benchmark (NFR1: catalog search p95 < 300 ms locally) -- ADR-025.
+ * Search latency benchmark (NFR1: catalog search p95 < 300 ms locally) -- ADR-025; Phase 6 adds the activity reads.
  *
  * Prerequisite: python -m scripts.bench.seed_bench_db   (~50,000 objects in POSTGRES_BENCH_DB)
  * Run:          npm run bench
@@ -94,6 +94,9 @@ async function main() {
     ["keyword + status filter", "/api/search?q=invoice&status=DRIFTED"],
     ["deep page (page 200 x 50)", "/api/search?page=200&pageSize=50"],
     ["table detail (24 columns)", `/api/tables/${someTable}`],
+    ["recently viewed (own events)", "/api/activity/recent"],
+    ["popular datasets (30 days)", "/api/activity/popular"],
+    ["popular datasets (365 days)", "/api/activity/popular?days=365"],
   ];
 
   console.log(`# Search benchmark\n\nDatabase: ${benchDb} (${objects} objects), ${ROUNDS} measured rounds x ` +

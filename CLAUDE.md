@@ -80,6 +80,10 @@ explain it in technical interviews.
 - UC comments are written only by the publish job queue (ADR-030): the approval inserts the job in the same transaction
   (outbox); `publish-approved` claims jobs with `FOR UPDATE SKIP LOCKED`, one short transaction per job, no sleeping
   while holding a lock. The mock provider is single-writer: run one worker at a time against it.
+- Behaviour tracking (ADR-031): `POST /api/activity` takes the user from the session only (strict body: no user field),
+  stores minimal data (event type, object or normalised keyword, time), never stores a RESTRICTED column view by someone
+  who may not read it, and records the same event once per 30 s. The API may only SELECT/INSERT `user_activity`;
+  deletion is `activity purge`. "Popular" shows aggregates only (≥ 2 distinct viewers).
 - API test files run in alphabetical order (custom sequencer): `workflow.test.ts` changes definitions and runs last.
 - Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
@@ -128,6 +132,8 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai users load sample_data/users.csv   # 50 demo users, password DEMO_USER_PASSWORD
 .\.venv\Scripts\python -m datahub_ai users set-password <username>     # prompts; clears lockout, revokes sessions
 .\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data/approval_requests.csv   # open sample requests
+.\.venv\Scripts\python -m datahub_ai activity load-sample sample_data/user_activity.csv [--no-shift]   # behaviour events
+.\.venv\Scripts\python -m datahub_ai activity purge [--older-than-days 365] [--dry-run]              # retention
 
 # Node.js workspaces at the repo root: api/ (http://127.0.0.1:3000) and web/ (http://127.0.0.1:5173)
 npm install

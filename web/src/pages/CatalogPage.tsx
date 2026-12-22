@@ -6,13 +6,17 @@ import {
   OBJECT_TYPES, SENSITIVITIES, SYNC_STATUSES, type ObjectType, type SearchItem, type SearchParams, type Sensitivity,
   type SyncStatus,
 } from "../api/types";
+import { ActivityPanels } from "../components/ActivityPanels";
 import { SensitivityBadge, StatusBadge, statusLabel } from "../components/Badges";
 import { ErrorMessage, Loading, RestrictedNote } from "../components/Feedback";
 import { formatTotal, Pagination } from "../components/Pagination";
 import { useDebouncedValue } from "../hooks";
+import { useTrack } from "../tracking";
 
 const PAGE_SIZE = 25;
 const FILTER_KEYS = ["type", "domain", "schema", "sensitivity", "status"] as const;
+/** A search is tracked once its term has stayed in the URL this long, so partial terms typed on the way are not. */
+export const SEARCH_SETTLE_MS = 1_500;
 
 function oneOf<T extends string>(allowed: readonly T[], value: string | null): T | undefined {
   return value !== null && (allowed as readonly string[]).includes(value) ? (value as T) : undefined;
@@ -62,6 +66,9 @@ export function CatalogPage() {
     setText((current) => (current.trim() === (search.q ?? "") ? current : search.q ?? ""));
   }, [search.q]);
 
+  const settledQ = useDebouncedValue(search.q?.trim() ?? "", SEARCH_SETTLE_MS);
+  useTrack(settledQ.length >= 2 ? { actionType: "SEARCH", keyword: settledQ } : null);
+
   const overview = useQuery({ queryKey: ["overview"], queryFn: api.overview });
   const results = useQuery({
     queryKey: ["search", search],
@@ -110,6 +117,8 @@ export function CatalogPage() {
           )}
         </div>
       </div>
+
+      {!hasFilters && <ActivityPanels />}
 
       {results.isPending ? <Loading /> : results.isError ? <ErrorMessage error={results.error} /> : (
         <section className="space-y-3" aria-busy={results.isFetching}>

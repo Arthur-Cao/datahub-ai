@@ -1,6 +1,7 @@
 import cookieParser from "cookie-parser";
 import express, { type Express } from "express";
 import helmet from "helmet";
+import { activityRouter } from "./activity/routes.js";
 import { authenticate, checkOrigin } from "./auth/middleware.js";
 import { authRouter } from "./auth/routes.js";
 import { type AuthConfig, DEFAULT_AUTH } from "./config.js";
@@ -18,9 +19,11 @@ export interface AppOptions {
   log?: (msg: string, err?: unknown) => void;
   /** Background refresher of the search view (tests pass their own to await it). */
   refresher?: SearchRefresher;
+  /** How long "popular datasets" results are cached in memory (tests pass 0). */
+  popularCacheMs?: number;
 }
 
-export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher }: AppOptions): Express {
+export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher, popularCacheMs }: AppOptions): Express {
   const searchRefresher = refresher ?? new SearchRefresher(db, log);
   const app = express();
   app.disable("x-powered-by");
@@ -36,6 +39,7 @@ export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher
   app.use("/api", catalogRouter(db));
   app.use("/api", workflowRouter(db, searchRefresher));
   app.use("/api", publishingRouter(db, searchRefresher));
+  app.use("/api", activityRouter(db, { popularCacheMs }));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "unknown endpoint" } });
   });
