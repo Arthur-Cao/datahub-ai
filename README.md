@@ -20,8 +20,8 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | Complete — sync source is the Simulated provider |
 | 4 | React frontend + Node.js REST API, metadata browsing | Complete — search API (p95 < 100 ms at 50k objects) and catalog UI |
 | 5 | Authentication, approval workflow, audit | Complete — sign-in, roles and audit log (5a), change requests and approval (5b), publishing approved definitions through a job queue to the Simulated provider (5c) |
-| 6 | User behaviour tracking | Implemented — tracking API, recently viewed, popular datasets, sample activity, retention purge |
-| 7 | Recommendation engine | Planned |
+| 6 | User behaviour tracking | Complete — tracking API, recently viewed, popular datasets, sample activity, retention purge |
+| 7 | Recommendation engine | Implemented — rules + item-item CF hybrid, cold start, time-split evaluation ([EVALUATION.md](docs/EVALUATION.md)); semantic stage planned (Phase 8) |
 | 8 | Generative AI metadata assistant (RAG) | Planned |
 | 9 | Testing, CI/CD, packaging, portfolio material | Planned |
 
@@ -95,6 +95,8 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai users load sample_data\users.csv   # password: DEMO_USER_PASSWORD in .env
 .\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data\approval_requests.csv   # optional
 .\.venv\Scripts\python -m datahub_ai activity load-sample sample_data\user_activity.csv   # optional: behaviour data
+.\.venv\Scripts\python -m datahub_ai recommendations generate     # optional: "Recommended for you" (needs activity)
+.\.venv\Scripts\python -m datahub_ai recommendations evaluate     # optional: Precision/Recall@K on a time hold-out
 npm install
 npm run dev                                   # open http://127.0.0.1:5173 and sign in, e.g. as jill.rhodes
 
@@ -120,10 +122,11 @@ datahub_ai/sync/          UC structure sync (watermark, hashes, soft delete, gua
 datahub_ai/auth/          Password hashing, user loading
 datahub_ai/workflow/      Sample change-request loader
 datahub_ai/activity/      Sample behaviour loader and retention purge
+datahub_ai/recommendations/  Rule + item-CF hybrid recommender, time-split evaluation, batch writer
 datahub_ai/cli.py         python -m datahub_ai validate | publish | publish-approved | publish-jobs | db | definitions |
-                          sync | reconcile | users | change-requests | activity
-api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs, activity; tests, benchmark
-web/                      UI (React + Vite + Tailwind): catalog, sign-in, requests, publishing, tracking; page tests
+                          sync | reconcile | users | change-requests | activity | recommendations
+api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs, activity, recommendations; tests, benchmark
+web/                      UI (React + Vite + Tailwind): catalog, sign-in, requests, publishing, tracking, recommendations; page tests
 db/migrations/            Numbered SQL migrations (PostgreSQL 17 + pgvector)
 docker-compose.yml        Local PostgreSQL (loopback only)
 scripts/synthetic_data/   Synthetic data generators (catalog_spec.py is the single source of truth)
@@ -155,5 +158,5 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 
 - [Requirements](docs/REQUIREMENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Project plan](docs/PROJECT_PLAN.md)
 - [Progress](docs/PROGRESS.md) · [Decisions](docs/DECISIONS.md) · [Synthetic data](docs/SYNTHETIC_DATA.md)
-- [Databricks capability report](docs/DATABRICKS_CAPABILITIES.md)
+- [Databricks capability report](docs/DATABRICKS_CAPABILITIES.md) · [Benchmarks](docs/BENCHMARKS.md) · [Recommendation evaluation](docs/EVALUATION.md)
 - [Learning notes](docs/LEARNING_NOTES.md) · [Interview preparation](docs/INTERVIEW_PREPARATION.md)

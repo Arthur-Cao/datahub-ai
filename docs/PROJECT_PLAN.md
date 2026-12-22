@@ -108,7 +108,13 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 6.2 | `POST /api/activity` (session identity, validation, RESTRICTED rule, 30 s dedupe), `GET /api/activity/recent`, `/popular` | Done |
 | 6.3 | UI tracking (fire-and-forget) and "Recently viewed" / "Popular" panels | Done |
 | 6.4 | `activity load-sample` (time shift, idempotent) and `activity purge` (retention) | Done — 10,008 events loaded |
-| 6.5 | Tests, benchmark (200k events), review and commit | Tests done — 298 / 161 / 42 passed; commit pending |
+| 6.5 | Tests, benchmark (200k events), review and commit | Done — 298 / 161 / 42 passed (`5ff6773`) |
+| 7.1 | Migration 013 `recommendation_runs`, `recommendation_results` (structured reasons, read-only API) | Done (ADR-032) |
+| 7.2 | Model: RULE (department ≥ 2 colleagues, domain), item-item CF, HYBRID with cold start, 14-day exclusion | Done |
+| 7.3 | Time-split evaluation (Precision/Recall/hit rate @3, @5, coverage) vs RANDOM / POPULAR | Done — docs/EVALUATION.md |
+| 7.4 | `recommendations generate` / `evaluate`; `GET /api/recommendations`; UI panel with reasons and click tracking | Done |
+| 7.5 | Stage 3 semantic recommendations (pgvector) | Planned — Phase 8 (needs embeddings) |
+| 7.6 | Tests, scale measurement, review and commit | Tests done — 319 / 167 / 45 passed; commit pending |
 
 ## Milestones
 

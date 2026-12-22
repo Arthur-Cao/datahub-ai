@@ -175,3 +175,13 @@ export interface ActivityTable {
 export interface RecentTable extends ActivityTable { lastViewedAt: string }
 export interface PopularTable extends ActivityTable { viewers: number; views: number }
 export interface PopularList { days: number; minViewers: number; items: PopularTable[] }
+
+/** Precomputed recommendations (mirrors api/src/recommendations/routes.ts). */
+export const REASON_CODES = ["SIMILAR_TO_VIEWED", "POPULAR_IN_DEPARTMENT", "POPULAR_IN_DOMAIN", "POPULAR_OVERALL"] as const;
+export type ReasonCode = (typeof REASON_CODES)[number];
+export interface Recommendation extends ActivityTable {
+  rank: number;
+  strategy: "ITEM_CF" | "RULE" | "POPULAR";
+  reason: { code: ReasonCode; table: string | null; tableBusinessName: string | null; domain: string | null };
+}
+export interface RecommendationList { generatedAt: string | null; items: Recommendation[] }

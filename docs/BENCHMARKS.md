@@ -14,6 +14,16 @@ with `enable_indexscan = off, enable_bitmapscan = off` for the session to show w
 The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
 objects (28 %) — a deliberately harsh case; real definitions are far more varied.
 
+### Phase 7: recommendation batch job (migration 013, 2026-12-22)
+
+On `datahub_bench` (2,000 tables, 201 users, 200,000 events of which 170k are table/column views or clicks), host CPU
+~64 %, three runs of `python -m datahub_ai recommendations generate` (top 5 per user, 1,005 rows written):
+11–13 s end to end. Profiled in one process: loading the events 3.8 s (psycopg rows → DataFrame), building the
+model 1.2 s (user × table matrices, 2,000 × 2,000 cosine), ranking 0.3 s; Python start-up and imports ≈ 4 s.
+`recommendations evaluate` (five strategies, two Ks): ~11 s. Quality metrics on this random benchmark data are
+meaningless; see EVALUATION.md for the sample-data results. A faster load (`COPY … TO STDOUT`) is the first
+optimisation if it ever matters; it does not for a batch job.
+
 ### Phase 6: behaviour endpoints (migration 012, 2026-12-22) — measured with 200,000 events
 
 The seed script now also creates 200 users and 200,000 events over 180 days (Zipf-like table popularity; ~33 %

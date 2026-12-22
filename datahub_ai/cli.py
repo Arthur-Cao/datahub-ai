@@ -15,6 +15,8 @@ Usage (from the repository root):
     python -m datahub_ai change-requests load-sample <approval_requests.csv> [--json]
     python -m datahub_ai activity load-sample <user_activity.csv> [--no-shift] [--json]
     python -m datahub_ai activity purge [--older-than-days N] [--dry-run] [--json]
+    python -m datahub_ai recommendations generate [--k 5] [--json]
+    python -m datahub_ai recommendations evaluate [--holdout-days 30] [--json]
 
 `publish` only previews what a data dictionary would change (dry run). Unity Catalog comments are
 written only by `publish-approved`, from approved governed definitions (ADR-030); only the
@@ -51,6 +53,7 @@ from datahub_ai.db import (READONLY_GROUP, WORKFLOW_GROUP, DbConfigError, DbSett
 from datahub_ai.definitions import import_definitions, record_rejected_import
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
+from datahub_ai.recommendations import DEFAULT_K, generate_recommendations, run_evaluation
 from datahub_ai.publishing import Publisher, PublishReport, append_run_log, enqueue_unsynced, run_publish_jobs
 from datahub_ai.sync import SYNC_STATUSES, Syncer, SyncMode, entries_with_status, status_summary
 from datahub_ai.workflow import load_sample_requests
@@ -313,6 +316,43 @@ def cmd_activity_purge(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_recommendations_generate(args: argparse.Namespace) -> int:
+    with connect(_db_settings()) as conn:
+        try:
+            report = generate_recommendations(conn, k=args.k)
+        except ValueError as e:
+            raise ConfigError(str(e)) from e
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+        return 0
+    print(f"Recommendation run {report.run_id} (as of {report.as_of:%Y-%m-%d %H:%M %Z}): {report.recommendations} "
+          f"recommendation(s) for {report.users} user(s), top {report.k}; {report.cold_start_users} cold-start user(s)")
+    print(f"  by strategy: {report.by_strategy}")
+    print(f"  by reason:   {report.by_reason}")
+    return 0
+
+
+def cmd_recommendations_evaluate(args: argparse.Namespace) -> int:
+    with connect(_db_settings()) as conn:
+        try:
+            run_id, report = run_evaluation(conn, holdout_days=args.holdout_days)
+        except ValueError as e:
+            raise ConfigError(str(e)) from e
+    if args.json:
+        print(json.dumps({"runId": run_id, **report.to_dict()}, indent=2))
+        return 0
+    print(f"Evaluation run {run_id}: train before {report.cut:%Y-%m-%d %H:%M}, hold-out {report.holdout_days} day(s) "
+          f"until {report.end:%Y-%m-%d %H:%M}")
+    print(f"  {report.users_evaluated} user(s) evaluated, {report.relevant_items} relevant table(s) "
+          f"({report.users_without_relevant} user(s) used only recently viewed tables), {report.tables} tables")
+    if report.metrics:
+        columns = list(next(iter(report.metrics.values())))
+        print(f"  {'strategy':<10}" + "".join(f"{c:>13}" for c in columns))
+        for strategy, row in report.metrics.items():
+            print(f"  {strategy:<10}" + "".join(f"{row[c]:>13.3f}" for c in columns))
+    return 0
+
+
 def cmd_definitions_import(args: argparse.Namespace) -> int:
     result = validate_dictionary(args.file, make_provider(args.mock_snapshot))
     with connect(_db_settings()) as conn:
@@ -449,6 +489,17 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--dry-run", action="store_true", help="only count the events that would be deleted")
     ap.add_argument("--json", action="store_true", help="machine-readable output")
     ap.set_defaults(func=cmd_activity_purge)
+
+    rc = sub.add_parser("recommendations", help="dataset recommendations (Phase 7)").add_subparsers(
+        dest="recommendations_command", required=True)
+    rg = rc.add_parser("generate", help="compute and store the top-K recommendations for every active user")
+    rg.add_argument("--k", type=int, default=DEFAULT_K, help=f"recommendations per user (default {DEFAULT_K})")
+    rg.add_argument("--json", action="store_true", help="machine-readable output")
+    rg.set_defaults(func=cmd_recommendations_generate)
+    rv = rc.add_parser("evaluate", help="offline evaluation with a time-based hold-out (Precision/Recall@K)")
+    rv.add_argument("--holdout-days", type=int, default=30, help="days at the end used as the test window")
+    rv.add_argument("--json", action="store_true", help="machine-readable output")
+    rv.set_defaults(func=cmd_recommendations_evaluate)
 
     d = sub.add_parser("definitions", help="governed business definitions (master data)").add_subparsers(
         dest="definitions_command", required=True)

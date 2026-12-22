@@ -335,3 +335,37 @@ identical event sent in the last few seconds; the server-side check is the real 
 ### Retention is part of privacy
 Behaviour data is personal data. Unlike the audit log (append-only), `user_activity` can be purged:
 `activity purge --older-than-days 365`, run by the table owner and audited with the count only.
+
+## Phase 7
+
+### Batch scoring + serving table
+The model runs as a batch job and writes the top-5 per user into `recommendation_results`; the API only reads. Same
+pattern as a scheduled Databricks scoring job that writes predictions to a serving table: the request path stays fast
+and simple, and the model can be slow or rebuilt without touching the API.
+
+### Item-item collaborative filtering in a few NumPy lines
+Build the user × table matrix R (weighted, decayed views). Cosine similarity between tables = `RᵀR` divided by the
+product of column norms. A user's score for table j = weighted average of `S[i, j]` over the tables i they used.
+"Because you viewed X" is simply the i with the largest contribution `R[u, i] · S[i, j]`.
+
+### Cold start
+A new user has no row in R, so CF has nothing to say. Fall back to what the department uses (only with ≥ 2
+colleagues, so no single person's behaviour is exposed), then to global popularity. Deterministic tie-breaks
+(popularity, then name) make results reproducible and testable.
+
+### Time-based split, not random
+Train on everything before a cut date and test on the period after it, exactly like back-testing a forecast. A random
+split leaks the future: a visit next week would help predict a visit last week.
+
+### Baselines keep you honest
+Report RANDOM and POPULAR next to the model. With only 16 tables a random top-5 already hits often; a model is only
+interesting by how much it beats these, not by its absolute precision.
+
+### Beware evaluating on synthetic data
+The generator created behaviour from department → domain affinity, so the department rule "knows the answer key" and
+scores best. Saying this out loud is part of the result. Changing weights after looking at the test set would be
+tuning on the test set; a separate validation window is the fair way.
+
+### Atomic replace of a serving set
+`LOCK TABLE … IN EXCLUSIVE MODE` (readers still allowed), `DELETE`, `COPY` the new rows, commit. Readers see the old
+set until the commit, never a mix — like swapping a table version with an atomic overwrite in Delta.

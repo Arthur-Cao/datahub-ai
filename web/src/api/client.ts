@@ -1,6 +1,6 @@
 import type {
   ActivityEvent, ChangeRequest, CurrentUser, ObjectType, Overview, PopularList, PublishJobList, PublishJobStatus,
-  RecentTable, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
+  RecentTable, RecommendationList, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
 } from "./types";
 
 export class ApiError extends Error {
@@ -70,4 +70,5 @@ export const api = {
   track: (event: ActivityEvent) => request<void>("POST", "/api/activity", { body: event, keepalive: true }),
   recentTables: (limit = 8) => get<{ items: RecentTable[] }>("/api/activity/recent", { limit }),
   popularTables: (days = 30, limit = 8) => get<PopularList>("/api/activity/popular", { days, limit }),
+  recommendations: (limit = 5) => get<RecommendationList>("/api/recommendations", { limit }),
 };

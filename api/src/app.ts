@@ -8,6 +8,7 @@ import { type AuthConfig, DEFAULT_AUTH } from "./config.js";
 import type { Database } from "./db.js";
 import { errorHandler } from "./errors.js";
 import { publishingRouter } from "./publishing/routes.js";
+import { recommendationsRouter } from "./recommendations/routes.js";
 import { catalogRouter } from "./routes.js";
 import { workflowRouter } from "./workflow/routes.js";
 import { SearchRefresher } from "./workflow/searchRefresher.js";
@@ -40,6 +41,7 @@ export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher
   app.use("/api", workflowRouter(db, searchRefresher));
   app.use("/api", publishingRouter(db, searchRefresher));
   app.use("/api", activityRouter(db, { popularCacheMs }));
+  app.use("/api", recommendationsRouter(db));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "unknown endpoint" } });
   });

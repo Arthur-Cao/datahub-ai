@@ -32,7 +32,7 @@ def test_end_to_end_governed_flow(capsys, test_db_env, baseline_snapshot):
     snap = ("--mock-snapshot", str(baseline_snapshot))
 
     code, out, _ = run(capsys, "db", "migrate")
-    assert code == 0 and "Applied 12 migration(s)" in out and test_db_env.password not in out
+    assert code == 0 and "Applied 13 migration(s)" in out and test_db_env.password not in out
     assert run(capsys, "db", "migrate")[1].strip().endswith("is up to date.")
 
     code, out, _ = run(capsys, *snap, "sync", "--mode", "full", "--json")
@@ -149,3 +149,21 @@ def test_activity_load_sample_and_purge(capsys, test_db_env, baseline_snapshot, 
     assert code == 0 and "deleted" in out
     code, _, err = run(capsys, "activity", "purge", "--older-than-days", "0")
     assert code == 2 and "at least 1" in err
+
+
+@pytest.mark.integration
+def test_recommendations_generate_and_evaluate(capsys, test_db_env, baseline_snapshot, monkeypatch):
+    run(capsys, "db", "migrate")
+    run(capsys, "--mock-snapshot", str(baseline_snapshot), "sync", "--mode", "full")
+    monkeypatch.setenv("DEMO_USER_PASSWORD", "cli-test-password-42")
+    run(capsys, "users", "load", str(REPO_ROOT / "sample_data" / "users.csv"), "--insecure-fast-hash")
+    code, _, err = run(capsys, "recommendations", "evaluate")
+    assert code == 2 and "no behaviour events" in err
+    run(capsys, "activity", "load-sample", str(REPO_ROOT / "sample_data" / "user_activity.csv"))
+
+    code, out, _ = run(capsys, "recommendations", "generate", "--json")
+    assert code == 0 and json.loads(out)["recommendations"] == 250
+    code, out, _ = run(capsys, "recommendations", "evaluate")
+    assert code == 0 and "HYBRID" in out and "precision@3" in out
+    code, _, err = run(capsys, "recommendations", "generate", "--k", "50")
+    assert code == 2 and "between 1 and 20" in err

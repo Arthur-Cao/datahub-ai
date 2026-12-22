@@ -379,3 +379,34 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   of staleness); an analytics service or event stream (another component, ADR-003).
 - **Consequences:** popular lists can be up to 60 s old, per API process. Keywords are free text and may contain
   personal data typed by a user; retention bounds how long it is kept. No per-user rate limit beyond deduplication.
+
+## ADR-032 Recommendations: batch hybrid of item-item CF and rules, time-split evaluation — Accepted (Phase 7)
+- **Decision:** a Python batch job (`recommendations generate`) computes the top-5 tables per active user and writes
+  them to `recommendation_results` (migration 013) in one transaction; the API only reads the caller's own rows
+  (`GET /api/recommendations`).
+  1. **Items are tables.** Signals: VIEW_TABLE and CLICK_RECOMMENDATION weigh 1, VIEW_COLUMN 0.5 (credited to its
+     table); SEARCH is not used (a keyword does not map reliably to a table). 30-day half-life decay.
+  2. **RULE:** 0.6 × weight from colleagues in the same department (at least 2 colleagues, the user excluded) + 0.4 ×
+     the user's share of activity in the table's domain, over the last 90 days.
+  3. **ITEM_CF:** cosine similarity between table columns of the user × table matrix; a table scores the
+     activity-weighted average similarity to the tables the user used. Explainable ("because you viewed X") and stable
+     with 50 users; user-user CF or matrix factorisation would be noisier and harder to explain at this size.
+  4. **HYBRID (served):** 0.7 × CF + 0.3 × RULE for users with ≥ 5 events; RULE only otherwise (cold start); ties by
+     popularity then name, so users with no signal get the most popular tables. Deterministic.
+  5. **Not repeating "Recently viewed":** tables the user used in the last 14 days are excluded.
+  6. **Structured reasons:** `reason_code` + a table name or a domain, enforced by CHECKs; never free text, so a reason
+     cannot carry a definition. Permission rules: own rows only (user from the session); Business Users' signals never
+     contain RESTRICTED column views (not stored, ADR-031); the department rule needs ≥ 2 colleagues; only tables that
+     exist in the catalog are recommended and served.
+  7. **Evaluation:** time-based hold-out (default 30 days) with the same 14-day exclusion; Precision/Recall/hit rate @3
+     and @5, coverage, against RANDOM and POPULAR baselines; stored in `recommendation_runs` (docs/EVALUATION.md).
+- **Result (sample data, 30-day hold-out):** HYBRID precision@3 0.431 vs RANDOM 0.285 and POPULAR 0.354; RULE is best
+  (0.472) because the synthetic generator itself encodes department affinity. HYBRID stays served (decided before the
+  evaluation; changing weights on test results would be tuning on the test set).
+- **Alternatives:** compute on request in the API (needs every user's behaviour per request; batch is simpler and
+  cacheable); scikit-learn (not needed for a cosine over a small matrix: no new dependency); Stage 3 semantic
+  similarity with pgvector embeddings — planned for Phase 8, when embeddings exist.
+- **Measured:** at 2,000 tables, 201 users and 170k usable events, one `generate` takes 11–13 s end to end: ~4 s Python
+  start-up, 3.8 s loading events, 1.2 s building the model, 0.3 s ranking. `evaluate` ~11 s.
+- **Consequences:** recommendations are as fresh as the last batch run (manual, no scheduler). No CTR yet (needs
+  impression logging). The UI records clicks (`CLICK_RECOMMENDATION`), which feed the next run as a signal.

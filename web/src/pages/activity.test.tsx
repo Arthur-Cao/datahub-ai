@@ -1,6 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { PopularList, RecentTable } from "../api/types";
+import type { PopularList, RecentTable, RecommendationList } from "../api/types";
+import { reasonText } from "../components/ActivityPanels";
 import { mockApi, overviewFixture, renderApp, searchResult, tableFixture } from "../test/utils";
 import { track } from "../tracking";
 
@@ -100,5 +102,42 @@ describe("behaviour tracking", () => {
     expect(await track(event)).toBe(false);
     expect(await track({ ...event, fullName: "a.b.d" })).toBe(true);
     expect(tracked(fetchMock)).toHaveLength(2);
+  });
+});
+
+const recommendations: RecommendationList = { generatedAt: "2026-12-22T08:00:00Z", items: [
+  { ...popular.items[0]!, rank: 1, strategy: "ITEM_CF",
+    reason: { code: "SIMILAR_TO_VIEWED", table: "ecommerce_dev.sales.customer_order", tableBusinessName: "Customer Order",
+              domain: null } },
+  { fullName: "ecommerce_dev.finance.invoice", catalogName: "ecommerce_dev", schemaName: "finance", tableName: "invoice",
+    businessName: null, dataDomain: "Finance", syncStatus: "IN_SYNC", rank: 2, strategy: "RULE",
+    reason: { code: "POPULAR_IN_DOMAIN", table: null, tableBusinessName: null, domain: "Finance" } },
+] };
+
+describe("recommendations panel", () => {
+  it("shows recommendations with their reason and tracks a click", async () => {
+    const fetchMock = mockApi({ ...catalogHandlers, "/api/recommendations": () => ({ body: recommendations }),
+                                "/api/tables/": () => ({ body: tableFixture }) });
+    renderApp("/");
+    const panel = await screen.findByRole("region", { name: "Recommended tables" });
+    expect(await within(panel).findByText("Because you viewed Customer Order")).toBeInTheDocument();
+    expect(within(panel).getByText("You often use Finance data")).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("link", { name: "Customer Information" }));
+    await waitFor(() => expect(tracked(fetchMock)).toContainEqual(
+      { actionType: "CLICK_RECOMMENDATION", fullName: "ecommerce_dev.customer.customer_info" }));
+  });
+
+  it("explains an empty list", async () => {
+    mockApi({ ...catalogHandlers, "/api/recommendations": () => ({ body: { generatedAt: null, items: [] } }) });
+    renderApp("/");
+    expect(await screen.findByText("Recommendations appear after the next batch run.")).toBeInTheDocument();
+  });
+
+  it("turns every reason code into words", () => {
+    const base = { table: null, tableBusinessName: null, domain: null };
+    expect(reasonText({ ...base, code: "SIMILAR_TO_VIEWED", table: "c.s.order_items" })).toBe("Because you viewed order_items");
+    expect(reasonText({ ...base, code: "POPULAR_IN_DEPARTMENT" })).toBe("Popular in your department");
+    expect(reasonText({ ...base, code: "POPULAR_IN_DOMAIN", domain: "Sales" })).toBe("You often use Sales data");
+    expect(reasonText({ ...base, code: "POPULAR_OVERALL" })).toBe("Popular across the catalog");
   });
 });

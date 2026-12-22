@@ -1,10 +1,11 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 6: synthetic data generators,
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 7: synthetic data generators,
 > the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator, the publisher, the
 > PostgreSQL schema (migrations), governed definitions, the UC structure sync, reconciliation, the catalog REST API,
 > the React catalog UI, sign-in with role-based permissions, the change-request approval workflow, the publish job
-> queue for approved definitions and behaviour tracking (recently viewed, popular datasets) are implemented;
+> queue for approved definitions, behaviour tracking (recently viewed, popular datasets) and batch recommendations
+> (rules + item-item CF, time-split evaluation) are implemented;
 > the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
 > (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
@@ -50,7 +51,7 @@ flowchart LR
 
   FE -->|events · identity from session| API
   API -->|user_activity<br/>recent · popular| PG
-  PG --> REC[Python recommendation engine<br/>rule → CF → semantic · planned]
+  PG --> REC[Python recommendation batch job<br/>rule + item CF hybrid · semantic planned]
   REC -->|recommendation_results| PG
   PG --> EMB[Chunking + embedding]
   EMB -->|metadata_embeddings| PG
@@ -77,9 +78,9 @@ flowchart LR
 | Reconciliation **[Implemented]** | SQL views + Python | `catalog_table_entries` / `catalog_column_entries` compare definitions with UC comments | `python -m datahub_ai reconcile` |
 | Sample change requests **[Implemented, Phase 5b]** | Python | `datahub_ai/workflow/`: load the open (DRAFT/PENDING_APPROVAL) sample requests, based on the current definitions; rule-breaking rows are skipped and reported | `python -m datahub_ai change-requests load-sample` |
 | User accounts **[Implemented, Phase 5a]** | Python | `datahub_ai/auth/`: scrypt password hashes (ADR-027), load the synthetic users, set passwords (clears lockout, revokes sessions); every change audited | `python -m datahub_ai users load / set-password` |
-| REST API — catalog **[Implemented, Phase 4a]**; auth **[Implemented, Phase 5a]**; workflow **[Implemented, Phase 5b]**; publish queue **[Implemented, Phase 5c]**; activity **[Implemented, Phase 6]**; recommendations, assistant **[Planned]** | TypeScript (Express 5, `pg`, zod, helmet, cookie-parser) | `api/`: `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`; `GET /api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; `GET/POST /api/change-requests`, `GET/PATCH /api/change-requests/:id`, `POST …/:id/submit|withdraw|approve|reject`, `GET /api/audit-logs`, `GET /api/publish-jobs`, `POST /api/publish-jobs/:id/retry`; `POST /api/activity`, `GET /api/activity/recent`, `/api/activity/popular` (sign-in required); public `GET /api/health`. Workflow state machine and transactions (ADR-029). Server-side sessions (ADR-026), role permissions (ADR-028), viewer from the session with the permission filter in SQL (ADR-024); least-privilege DB role (ADR-023); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
-| Frontend — catalog **[Implemented, Phase 4b]**; sign-in **[Implemented, Phase 5a]**; change requests and approvals **[Implemented, Phase 5b]**; behaviour tracking **[Implemented, Phase 6]**; upload, assistant **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: login page (safe return path), user menu and sign-out, redirect to login when a session expires; propose-change form, my requests / review queue, request detail with field diff, approve/reject/withdraw and history (5b); publish status on the request and a Publishing page with retry for DGO/Admin (5c); fire-and-forget tracking of searches, table and column views, "Recently viewed" and "Popular datasets" panels on the catalog start page (6); catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
-| Recommendation engine **[Planned, Phase 7]** | Python (Pandas/NumPy/scikit-learn) | Compute recommendations, write `recommendation_results` | Batch job |
+| REST API — catalog **[Implemented, Phase 4a]**; auth **[Implemented, Phase 5a]**; workflow **[Implemented, Phase 5b]**; publish queue **[Implemented, Phase 5c]**; activity **[Implemented, Phase 6]**; recommendations **[Implemented, Phase 7]**; assistant **[Planned]** | TypeScript (Express 5, `pg`, zod, helmet, cookie-parser) | `api/`: `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`; `GET /api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; `GET/POST /api/change-requests`, `GET/PATCH /api/change-requests/:id`, `POST …/:id/submit|withdraw|approve|reject`, `GET /api/audit-logs`, `GET /api/publish-jobs`, `POST /api/publish-jobs/:id/retry`; `POST /api/activity`, `GET /api/activity/recent`, `/api/activity/popular`, `GET /api/recommendations` (sign-in required); public `GET /api/health`. Workflow state machine and transactions (ADR-029). Server-side sessions (ADR-026), role permissions (ADR-028), viewer from the session with the permission filter in SQL (ADR-024); least-privilege DB role (ADR-023); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
+| Frontend — catalog **[Implemented, Phase 4b]**; sign-in **[Implemented, Phase 5a]**; change requests and approvals **[Implemented, Phase 5b]**; behaviour tracking **[Implemented, Phase 6]**; recommendations **[Implemented, Phase 7]**; upload, assistant **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: login page (safe return path), user menu and sign-out, redirect to login when a session expires; propose-change form, my requests / review queue, request detail with field diff, approve/reject/withdraw and history (5b); publish status on the request and a Publishing page with retry for DGO/Admin (5c); fire-and-forget tracking of searches, table and column views, "Recently viewed" and "Popular datasets" panels on the catalog start page (6); "Recommended for you" with reasons, clicks tracked (7); catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
+| Recommendation engine **[Implemented, Phase 7]**; semantic stage **[Planned, Phase 8]** | Python (pandas, NumPy) | `datahub_ai/recommendations/`: user × table weights with decay, RULE (department ≥ 2 colleagues, domain share), item-item cosine CF, HYBRID with cold-start fallback, 14-day exclusion, structured reasons; time-split evaluation against RANDOM/POPULAR; writes `recommendation_results` / `recommendation_runs` (ADR-032) | `python -m datahub_ai recommendations generate`; `recommendations evaluate` |
 | Embedding + RAG **[Planned, Phase 8]** | Python (batch embeddings) + TypeScript (query path) | Build chunks, embed, store in pgvector, retrieve, generate answers | Batch + API |
 
 **Why one API and batch Python jobs (not microservices):** the online path only needs to *read* precomputed
@@ -104,7 +105,7 @@ split a Data Engineer knows from "Databricks jobs write tables, BI tools read th
 
 ### 3.2 Behaviour → recommendations
 Frontend events → API (identity from session) → `user_activity` **[Implemented, 6]** → batch recommendation job →
-`recommendation_results` → API → UI **[Planned, 7]**.
+`recommendation_results` → API → UI **[Implemented, 7]**; semantic similarity **[Planned, 8]**.
 
 1. The UI sends `POST /api/activity` with `{ actionType, fullName | keyword }` and `keepalive`; failures are ignored.
    Table and column views are sent when the table page loads; a search once its term has been stable for 1.5 s.
@@ -114,6 +115,11 @@ Frontend events → API (identity from session) → `user_activity` **[Implement
 3. `GET /api/activity/recent` returns the caller's own recently viewed tables; `GET /api/activity/popular` returns
    tables ranked by distinct viewers in the last N days (≥ 2 viewers), cached 60 s in the API.
 4. Sample behaviour (`activity load-sample`) and retention (`activity purge`) are Python CLI jobs.
+5. `recommendations generate` reads behaviour, users and existing tables, scores HYBRID (0.7 item CF + 0.3 rules; rules
+   only for users with < 5 events), excludes tables used in the last 14 days, and replaces the served top-5 per user in
+   one transaction. `GET /api/recommendations` returns the caller's own rows joined with the catalog; a click in the UI
+   is tracked as `CLICK_RECOMMENDATION` and feeds the next run (ADR-032).
+6. `recommendations evaluate` measures the strategies on a time-based hold-out (docs/EVALUATION.md).
 
 ### 3.3 RAG assistant
 Metadata in PostgreSQL → documents per table/column → chunks → embeddings in `metadata_embeddings` (pgvector).
@@ -175,12 +181,18 @@ disappearing (it is then `ORPHANED`), and the two sides are written by different
 |---|---|
 | `user_activity` | One behaviour event: user (FK), `action_type` (`SEARCH`/`VIEW_TABLE`/`VIEW_COLUMN`/`CLICK_RECOMMENDATION`), catalog/schema/table/column names, normalised `search_keyword`, `occurred_at`, `source` (`UI`/`SAMPLE`), `external_ref` (sample event id, unique). Per-type CHECKs; indexes `(user_id, occurred_at DESC)` and `(action_type, occurred_at)`. API: `SELECT, INSERT` only; deletions only by `activity purge` (ADR-031) |
 
-### 4.7 Planned (later phases)
+### 4.7 Added in Phase 7 (`013`)
+
+| Object | Purpose / key points |
+|---|---|
+| `recommendation_runs` | One row per batch run: `GENERATE` or `EVALUATE`, `as_of`, parameters and metrics (JSONB) |
+| `recommendation_results` | Top-K tables per user from the latest `GENERATE` run (replaced in one transaction): rank, table, score, strategy, `reason_code` + `reason_table` / `reason_domain` (CHECKs keep them consistent). API: `SELECT` only, own rows (ADR-032) |
+
+### 4.8 Planned (later phases)
 
 | Table | Purpose |
 |---|---|
 | `metadata_access_permissions` | Explicit per-user grants beyond the role (ADR-009) |
-| `recommendation_results` | Precomputed recommendations per user and strategy |
 | `metadata_embeddings` | Chunk text, metadata reference, `vector` column (pgvector) |
 
 Tables are created by the migration of the phase that first needs them (no empty tables for future phases).

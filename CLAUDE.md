@@ -84,6 +84,9 @@ explain it in technical interviews.
   stores minimal data (event type, object or normalised keyword, time), never stores a RESTRICTED column view by someone
   who may not read it, and records the same event once per 30 s. The API may only SELECT/INSERT `user_activity`;
   deletion is `activity purge`. "Popular" shows aggregates only (≥ 2 distinct viewers).
+- Recommendations (ADR-032) are computed by the Python batch job and replaced in one transaction; the API reads only
+  the caller's own rows (`SELECT` grant only). Reasons are structured codes (never free text). Evaluate with a
+  time-based split, never a random one; do not tune weights on the hold-out set.
 - API test files run in alphabetical order (custom sequencer): `workflow.test.ts` changes definitions and runs last.
 - Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
@@ -134,6 +137,8 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data/approval_requests.csv   # open sample requests
 .\.venv\Scripts\python -m datahub_ai activity load-sample sample_data/user_activity.csv [--no-shift]   # behaviour events
 .\.venv\Scripts\python -m datahub_ai activity purge [--older-than-days 365] [--dry-run]              # retention
+.\.venv\Scripts\python -m datahub_ai recommendations generate [--k 5]          # replace served recommendations
+.\.venv\Scripts\python -m datahub_ai recommendations evaluate [--holdout-days 30]   # docs/EVALUATION.md
 
 # Node.js workspaces at the repo root: api/ (http://127.0.0.1:3000) and web/ (http://127.0.0.1:5173)
 npm install
