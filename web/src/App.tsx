@@ -1,6 +1,7 @@
 import { Link, Route, Routes } from "react-router";
 import { RequireAuth } from "./auth";
 import { Layout } from "./components/Layout";
+import { AssistantPage } from "./pages/AssistantPage";
 import { CatalogPage } from "./pages/CatalogPage";
 import { LoginPage } from "./pages/LoginPage";
 import { OverviewPage } from "./pages/OverviewPage";
@@ -22,6 +23,7 @@ export function App() {
         <Route path="requests/new" element={<ProposePage />} />
         <Route path="requests/:id" element={<RequestDetailPage />} />
         <Route path="requests/:id/edit" element={<ProposePage />} />
+        <Route path="assistant" element={<AssistantPage />} />
         <Route path="publishing" element={<PublishingPage />} />
         <Route path="*" element={
           <div className="space-y-2">

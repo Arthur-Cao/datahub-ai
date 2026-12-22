@@ -21,6 +21,9 @@ const schema = z.object({
   SESSION_TTL_HOURS: z.coerce.number().min(0.25).max(24).default(8),
   SESSION_COOKIE_SECURE: z.enum(["true", "false"]).default("false"),
   ALLOWED_ORIGINS: z.string().default("http://127.0.0.1:5173,http://localhost:5173"),
+  // Phase 8a: only the [Simulated] mock providers exist; anything else fails at start-up instead of at the first question.
+  EMBEDDING_PROVIDER: z.literal("mock").default("mock"),
+  LLM_PROVIDER: z.literal("mock").default("mock"),
 });
 
 export interface AuthConfig {

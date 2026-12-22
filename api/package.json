@@ -9,7 +9,8 @@
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "bench": "tsx scripts/bench.ts"
+    "bench": "tsx scripts/bench.ts",
+    "rag:eval": "tsx scripts/rag-eval.ts"
   },
   "dependencies": {
     "cookie-parser": "1.4.7",

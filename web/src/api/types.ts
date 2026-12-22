@@ -185,3 +185,21 @@ export interface Recommendation extends ActivityTable {
   reason: { code: ReasonCode; table: string | null; tableBusinessName: string | null; domain: string | null };
 }
 export interface RecommendationList { generatedAt: string | null; items: Recommendation[] }
+
+/** Metadata assistant answer (mirrors api/src/assistant/answerer.ts and routes.ts). */
+export type AssistantBehaviour = "ANSWER" | "CLARIFY" | "NO_ANSWER";
+export interface AssistantCitation {
+  ref: number;
+  objectType: ObjectType;
+  fullName: string;
+  tableFullName: string;
+  businessName: string | null;
+  score: number;
+}
+export interface AssistantAnswer {
+  behaviour: AssistantBehaviour;
+  answer: string;
+  citations: AssistantCitation[];
+  embeddingModel: string;
+  answerer: string;
+}

@@ -48,6 +48,7 @@ export function Layout() {
               <NavLink to="/" end className={link}>Catalog</NavLink>
               <NavLink to="/overview" className={link}>Overview</NavLink>
               <NavLink to="/requests" className={link}>Requests</NavLink>
+              <NavLink to="/assistant" className={link}>Assistant</NavLink>
               {canSeePublishing && <NavLink to="/publishing" className={link}>Publishing</NavLink>}
             </nav>
           </div>

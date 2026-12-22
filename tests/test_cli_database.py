@@ -32,7 +32,7 @@ def test_end_to_end_governed_flow(capsys, test_db_env, baseline_snapshot):
     snap = ("--mock-snapshot", str(baseline_snapshot))
 
     code, out, _ = run(capsys, "db", "migrate")
-    assert code == 0 and "Applied 13 migration(s)" in out and test_db_env.password not in out
+    assert code == 0 and "Applied 14 migration(s)" in out and test_db_env.password not in out
     assert run(capsys, "db", "migrate")[1].strip().endswith("is up to date.")
 
     code, out, _ = run(capsys, *snap, "sync", "--mode", "full", "--json")
@@ -167,3 +167,16 @@ def test_recommendations_generate_and_evaluate(capsys, test_db_env, baseline_sna
     assert code == 0 and "HYBRID" in out and "precision@3" in out
     code, _, err = run(capsys, "recommendations", "generate", "--k", "50")
     assert code == 2 and "between 1 and 20" in err
+
+
+@pytest.mark.integration
+def test_rag_index(capsys, test_db_env, baseline_snapshot, monkeypatch):
+    run(capsys, "db", "migrate")
+    run(capsys, "--mock-snapshot", str(baseline_snapshot), "sync", "--mode", "full")
+    code, out, _ = run(capsys, "rag", "index", "--json")
+    assert code == 0 and json.loads(out)["inserted"] == 249
+    code, out, _ = run(capsys, "rag", "index")
+    assert code == 0 and "249 unchanged" in out and "[Simulated]" in out
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "openai")
+    code, _, err = run(capsys, "rag", "index")
+    assert code == 2 and "not implemented yet" in err

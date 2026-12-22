@@ -36,7 +36,10 @@ function percentile(sorted: number[], p: number): number {
   return sorted[Math.max(0, i)] ?? NaN;
 }
 
-async function runMode(mode: Mode, scenarios: Array<[string, string]>) {
+/** [name, path] is a GET; [name, path, body] a POST with a JSON body. */
+type Scenario = [string, string, unknown?];
+
+async function runMode(mode: Mode, scenarios: Scenario[]) {
   const pool = createDatabase(config.db, { pgOptions: mode.pgOptions });
   const app = createApp({ db: pool, log: () => {} });
   const server = app.listen(0, "127.0.0.1");
@@ -51,9 +54,11 @@ async function runMode(mode: Mode, scenarios: Array<[string, string]>) {
     if (login.status !== 200) throw new Error(`login as ${BENCH_USER} failed (HTTP ${login.status}); re-run the seed script`);
     const cookie = login.headers.getSetCookie()[0]!.split(";")[0]!;
     for (let round = 0; round < WARMUP_ROUNDS + ROUNDS; round++) {
-      for (const [name, path] of scenarios) {
+      for (const [name, path, body] of scenarios) {
         const t0 = performance.now();
-        const res = await fetch(base + path, { headers: { Cookie: cookie } });
+        const res = await fetch(base + path, body === undefined ? { headers: { Cookie: cookie } } : {
+          method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
         await res.arrayBuffer();
         const ms = performance.now() - t0;
         if (res.status !== 200) throw new Error(`${name}: HTTP ${res.status}`);
@@ -84,7 +89,7 @@ async function main() {
     "SELECT full_name AS f FROM catalog_search WHERE object_type = 'TABLE' ORDER BY full_name LIMIT 1")).rows[0]!.f;
   await probe.end();
 
-  const scenarios: Array<[string, string]> = [
+  const scenarios: Scenario[] = [
     ["browse, first page", "/api/search"],
     ["keyword in definitions (common)", "/api/search?q=transaction"],
     ["name fragment", "/api/search?q=refu"],
@@ -97,6 +102,9 @@ async function main() {
     ["recently viewed (own events)", "/api/activity/recent"],
     ["popular datasets (30 days)", "/api/activity/popular"],
     ["popular datasets (365 days)", "/api/activity/popular?days=365"],
+    ["assistant: column question", "/api/assistant/ask", { question: "What is the refund amount in local currency?" }],
+    ["assistant: table question", "/api/assistant/ask", { question: "Which table holds customer invoices?" }],
+    ["assistant: nothing similar", "/api/assistant/ask", { question: "zzqxv quokka telemetry" }],
   ];
 
   console.log(`# Search benchmark\n\nDatabase: ${benchDb} (${objects} objects), ${ROUNDS} measured rounds x ` +

@@ -1,5 +1,6 @@
 import type {
-  ActivityEvent, ChangeRequest, CurrentUser, ObjectType, Overview, PopularList, PublishJobList, PublishJobStatus,
+  ActivityEvent, AssistantAnswer, ChangeRequest, CurrentUser, ObjectType, Overview, PopularList, PublishJobList,
+  PublishJobStatus,
   RecentTable, RecommendationList, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
 } from "./types";
 
@@ -71,4 +72,6 @@ export const api = {
   recentTables: (limit = 8) => get<{ items: RecentTable[] }>("/api/activity/recent", { limit }),
   popularTables: (days = 30, limit = 8) => get<PopularList>("/api/activity/popular", { days, limit }),
   recommendations: (limit = 5) => get<RecommendationList>("/api/recommendations", { limit }),
+
+  ask: (question: string) => request<AssistantAnswer>("POST", "/api/assistant/ask", { body: { question } }),
 };

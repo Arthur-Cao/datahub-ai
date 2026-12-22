@@ -410,3 +410,49 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   start-up, 3.8 s loading events, 1.2 s building the model, 0.3 s ranking. `evaluate` ~11 s.
 - **Consequences:** recommendations are as fresh as the last batch run (manual, no scheduler). No CTR yet (needs
   impression logging). The UI records clicks (`CLICK_RECOMMENDATION`), which feed the next run as a signal.
+
+## ADR-033 Metadata assistant: permission-filtered pgvector retrieval, mock embedding, extractive answers — Accepted (Phase 8a)
+- **Decision:** a RAG assistant over the catalog metadata, built so that the security and evaluation design is real
+  while the language parts are deliberately simple mocks (labelled **Simulated**); a real local embedding model and an
+  optional local LLM are Phase 8b.
+  1. **Chunks:** one per non-ORPHANED table and column (`metadata_chunks`, migration 014), from the catalog views:
+     column = business name, technical name, approved definition, "in <table> (<schema.table>)"; table = name,
+     definition, domain, and its **non-restricted** column names. Metadata objects are short and self-contained, so one
+     object per chunk keeps citations exact (no splitting by character count).
+  2. **Mock embedding (Simulated):** feature hashing of words (weight 1.0) and character trigrams (0.3) into 384
+     dimensions with FNV-1a 32-bit and a sign bit, L2-normalised; light stop-word removal and plural folding. Lexical,
+     not semantic ("client" does not match "customer"), but deterministic, free and dependency-free. Implemented twice
+     (Python for the batch index, TypeScript for the query) and kept identical by a shared fixture
+     (`tests/fixtures/mock_embedding_vectors.json`) that both test suites compare bit for bit. Python's `sum()` is
+     compensated since 3.12, so the norm uses a plain loop like JavaScript's.
+  3. **Incremental index:** `rag index` compares a SHA-256 of model, restricted flag, content and citation fields with
+     the stored hash; only changed chunks are re-embedded, stale ones deleted, all in one transaction (`EXCLUSIVE` lock:
+     readers continue). When ≥ 20 % of the rows (and ≥ 1,000) change, the HNSW index is dropped and rebuilt after the
+     load: measured ~7 ms per row inserted into the graph vs ~66–129 s for a full build of 50k. A rebuild blocks
+     assistant queries until it commits (acceptable for a model change; a shadow table + swap is the alternative).
+  4. **Permission filter inside the query:** `WHERE NOT restricted OR $canSeeRestricted`, with the viewer from the
+     session (`currentViewer`), before ranking. Filtering after a top-k would return fewer than k results, or tempt code
+     to fetch restricted rows "just to drop them". HNSW with a filter can stop early with too few rows;
+     `hnsw.iterative_scan = strict_order` (pgvector ≥ 0.8) keeps scanning until k rows pass, `ef_search` 100.
+  5. **Stricter than the catalog UI:** the UI shows that a RESTRICTED column exists (name, definition hidden); the
+     assistant hides even the name from roles without access, because a generated answer is a new disclosure channel
+     and the evaluation counts any restricted chunk returned to such a user as a leak.
+  6. **Extractive answerer (Simulated LLM):** ANSWER quotes up to 3 approved definitions with numbered citations,
+     CLARIFY when close matches span ≥ 3 tables, NO_ANSWER when the best cosine is below 0.425. It never writes text of
+     its own, so it cannot hallucinate; a later LLM must keep the same contract (answer only from cited chunks).
+  7. **Evaluation (dataset F, 60 questions):** stratified dev 21 / test 39 split; parameters tuned on dev only by a
+     grid search (`npm run rag:eval -w api -- --tune`), then measured on test. Metrics: recall@5 of expected objects,
+     behaviour accuracy, and a **leak count** (restricted chunk retrieved, cited or quoted for a role without access),
+     which the API test suite asserts is 0.
+  8. **Privacy:** the question text is not stored; the audit row `ASSISTANT_ASKED` holds the behaviour and the number of
+     citations. The assistant cannot run SQL or change metadata: the endpoint only reads `metadata_chunks` (`SELECT`
+     grant), and the question is only ever a bound parameter (as a vector).
+- **Result (test split):** recall@5 0.831, behaviour accuracy 0.821, 0 leaks (dev 0.659 / 0.905; all 60: 0.771 / 0.850).
+  At 50k chunks: HNSW finds 99.8 % of the exact top 8 with the Business User filter, ~10× faster than an exact scan.
+- **Alternatives:** a real embedding model now (adds a model download and an ONNX runtime: Phase 8b, separate
+  approval); an LLM API (paid, sends metadata outside: not without approval); a separate vector database (pgvector keeps
+  the permission filter, transactions and joins in one place); IVFFlat (needs training data and re-clustering as data
+  changes; HNSW does not); post-filtering (see 4).
+- **Consequences:** answers are only as good as lexical matching (synonyms fail; "order amount" can rank
+  `subtotal_amount` first). The mock answerer only quotes, so it cannot combine facts. Question text is not kept, so
+  there is no query log to learn from (a deliberate trade-off).

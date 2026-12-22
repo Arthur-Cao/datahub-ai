@@ -4,11 +4,18 @@ _Last updated: 2026-12-22_
 
 ## Current phase
 
-**Phase 7 — Recommendations: implemented, awaiting commit.** Acceptance criteria (PROJECT_PLAN), all tested:
+**Phase 8a — Metadata assistant (RAG, mock models): complete, awaiting commit.** Acceptance criteria of Phase 8
+(PROJECT_PLAN), all tested: retrieval recall@5 and answer behaviour measured on the 60 questions of dataset F with a
+dev/test split (test: recall@5 0.831, behaviour accuracy 0.821; docs/EVALUATION.md); restricted questions never leak
+(0 leaks, asserted by the API test suite; Business Users never receive a restricted chunk, a DGO does). The embedding
+and the answerer are **[Simulated]** mocks; a real local embedding model, an optional local LLM and the semantic
+recommendation stage are **Phase 8b [Planned]**, which needs separate approval (new dependencies).
+
+**Phase 7 — Recommendations: complete** (committed `16825ad`). Acceptance criteria (PROJECT_PLAN), all tested:
 Precision@K / Recall@K reported on a time-based hold-out (docs/EVALUATION.md: HYBRID precision@3 0.431 vs RANDOM
 0.285 and POPULAR 0.354, 30-day hold-out, 48 users); permissions respected (own rows only, `userId` → 400, reasons are
 structured codes, department rule needs ≥ 2 colleagues, only existing tables, read-only API grants). Stage 3
-(semantic, pgvector) is **[Planned]** for Phase 8.
+(semantic, pgvector) is **[Planned]** for Phase 8b.
 
 **Phase 6 — Behaviour tracking: complete** (committed `5ff6773`). Acceptance criteria (PROJECT_PLAN), all tested:
 events are stored with session-derived identity (a `userId` in the body is a 400; anonymous calls 401); the recent and
@@ -26,7 +33,33 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 7 (implemented 2026-12-22, not yet committed)
+### Phase 8a (2026-12-22, not yet committed)
+- **[Implemented]** Migration `014_metadata_chunks`: one row per table/column chunk with `restricted` flag (CHECK: only
+  columns), content hash, model name, `vector(384)` and an HNSW cosine index; API grant `SELECT` only (ADR-033).
+- **[Implemented]** `datahub_ai/rag/`: chunk builder (table chunks list only non-restricted column names), incremental
+  index (re-embed changed content only, delete stale, rebuild HNSW when ≥ 20 % change), CLI `rag index [--json]`
+  (audited `RAG_INDEXED`).
+- **[Simulated]** Mock embedding `mock-hash-384-v1` (feature hashing of words and trigrams, FNV-1a), implemented in
+  Python and TypeScript and kept identical by a shared fixture tested in both suites. `EMBEDDING_PROVIDER` /
+  `LLM_PROVIDER` accept only `mock`.
+- **[Implemented]** API `POST /api/assistant/ask` (session required, strict body 3–500 chars): permission filter in the
+  pgvector query with HNSW iterative scan; **[Simulated]** extractive answerer (ANSWER / CLARIFY / NO_ANSWER with
+  numbered citations, never generated text); audit `ASSISTANT_ASKED` without the question text.
+- **[Implemented]** UI: Assistant page (question, behaviour badge, answer, sources linked to the table or column,
+  "Simulated" notice, example questions) and navigation link.
+- **[Implemented]** Evaluation `npm run rag:eval -w api` (`--tune` on dev, `--json`): recall@5, behaviour accuracy, leaks;
+  parameters tuned on the dev split only.
+- Benchmark seed indexes 50,000 chunks; `npm run bench` adds three assistant scenarios.
+- Local database: migrated to 014, indexed (249 chunks); smoke test against the dev API (answer, clarification,
+  not found, DGO sees `mobile_number`, Business User does not, anonymous → 401).
+- Tests (run 2026-12-22, sequentially): Python **334 passed** (15 new: 6 embedding incl. the shared fixture, 8 index
+  database tests, 1 CLI); API **179 passed** (12 new: TypeScript parity, answerer, route security, audit, grants, full
+  dataset-F evaluation with 0 leaks); web **48 passed** (3 new); `tsc --noEmit` clean; `npm run build:web` OK;
+  `npm audit` 0.
+- Measured (noisy host): 50k chunks first build 288–362 s (HNSW build 66–129 s), unchanged re-run 4.9 s, 500 changed
+  7.1 s; HNSW recall@8 vs exact 0.998 (filtered) at ~10× the speed of an exact scan; assistant HTTP p95 79–118 ms.
+
+### Phase 7 (committed `16825ad`, 2026-12-22)
 - **[Implemented]** Migration `013_recommendations`: `recommendation_runs` (GENERATE / EVALUATE, params, metrics) and
   `recommendation_results` (top-K per user, structured reason with CHECKs); API grant `SELECT` only (ADR-032).
 - **[Implemented]** `datahub_ai/recommendations/`: decayed user × table weights; RULE (department, ≥ 2 colleagues;
@@ -285,21 +318,25 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - The mock provider is not safe for concurrent writers (single-user development simulation): run one
   `publish-approved` at a time against it; the concurrent-worker test uses a serialised wrapper.
 - Mock UC starts with baseline comments; a real workspace starts without comments (ADR-012).
-- Python 3.14 compatibility of sentence-transformers (Phase 8) and PySpark (only if a phase needs it) is not yet
+- Python 3.14 compatibility of a local embedding runtime (Phase 8b; fastembed/ONNX planned) and PySpark (only if a phase needs it) is not yet
   verified (ADR-010).
 - Behaviour tracking: "popular" results can be up to 60 s old (cache per API process); search keywords are free text
   and may contain personal data typed by a user (bounded by `activity purge`, run by hand, no scheduler); no per-user
   rate limit beyond the 30 s duplicate check; `POST /api/activity` was not load-tested.
 - Recommendations: generated by hand (no scheduler), so they are as fresh as the last run; no CTR (needs impression
   logging); evaluated on synthetic data whose generator encodes department affinity (RULE wins for that reason) with
-  16 tables and 48 users (noisy); weights not tuned on a validation window; semantic stage planned for Phase 8.
+  16 tables and 48 users (noisy); weights not tuned on a validation window; semantic stage planned for Phase 8b.
+- Assistant (8a): the mock embedding is lexical, so synonyms and paraphrases fail (EVALUATION.md); common words such as
+  "customer" make out-of-scope questions look answerable; the answerer only quotes definitions (cannot combine facts);
+  `rag index` is run by hand after definition changes (no trigger or scheduler), so answers can lag behind approvals;
+  a full HNSW rebuild blocks assistant queries until it commits; evaluated on 60 synthetic questions (small, noisy).
 - Popular counts only `VIEW_TABLE` events; column views count towards "recently viewed" but not popularity.
 - Reproducibility is guaranteed for the pinned library versions; upgrading Faker/NumPy may change outputs
   (the freshness test will detect this).
 
 ## Next steps
 
-1. Review and commit Phase 7.
-2. Phase 8 — embeddings and the RAG metadata assistant, plus the semantic recommendation stage (after approval).
-3. Optional, any time: re-run the benchmark on an idle machine.
-4. Optional, any time: run capability checks C1–C10 and record the results.
+1. Phase 8b — a real local embedding model (fastembed + ONNX MiniLM, new dependency), cross-language handling,
+   optional local LLM (Ollama), semantic recommendation stage; re-run the same evaluation (after approval).
+2. Optional, any time: re-run the benchmark on an idle machine.
+3. Optional, any time: run capability checks C1–C10 and record the results.

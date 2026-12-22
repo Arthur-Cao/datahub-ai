@@ -113,8 +113,16 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 7.2 | Model: RULE (department ≥ 2 colleagues, domain), item-item CF, HYBRID with cold start, 14-day exclusion | Done |
 | 7.3 | Time-split evaluation (Precision/Recall/hit rate @3, @5, coverage) vs RANDOM / POPULAR | Done — docs/EVALUATION.md |
 | 7.4 | `recommendations generate` / `evaluate`; `GET /api/recommendations`; UI panel with reasons and click tracking | Done |
-| 7.5 | Stage 3 semantic recommendations (pgvector) | Planned — Phase 8 (needs embeddings) |
-| 7.6 | Tests, scale measurement, review and commit | Tests done — 319 / 167 / 45 passed; commit pending |
+| 7.5 | Stage 3 semantic recommendations (pgvector) | Planned — Phase 8b (needs real embeddings) |
+| 7.6 | Tests, scale measurement, review and commit | Done — 319 / 167 / 45 passed (`16825ad`) |
+| 8a.1 | Migration 014 `metadata_chunks` (restricted flag, content hash, `vector(384)`, HNSW, read-only API) | Done (ADR-033) |
+| 8a.2 | Mock embedding in Python and TypeScript with a shared parity fixture; `rag index` (incremental, HNSW rebuild rule) | Done |
+| 8a.3 | `POST /api/assistant/ask`: permission filter in SQL, iterative scan, extractive answerer, audit without question | Done |
+| 8a.4 | Evaluation on dataset F (dev/test split, recall@5, behaviour accuracy, leaks); Assistant page | Done — docs/EVALUATION.md |
+| 8a.5 | Tests, 50k benchmark, review and commit | Done — 334 / 179 / 48 passed |
+| 8b.1 | Real local embedding model (fastembed + ONNX MiniLM; new dependency) and a cross-language plan | Planned |
+| 8b.2 | Optional local LLM (Ollama) under the same answer-only-from-citations contract | Planned |
+| 8b.3 | Stage 3 semantic recommendations; re-run the dataset-F evaluation against 8a | Planned |
 
 ## Milestones
 

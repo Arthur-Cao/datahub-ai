@@ -21,8 +21,8 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 4 | React frontend + Node.js REST API, metadata browsing | Complete — search API (p95 < 100 ms at 50k objects) and catalog UI |
 | 5 | Authentication, approval workflow, audit | Complete — sign-in, roles and audit log (5a), change requests and approval (5b), publishing approved definitions through a job queue to the Simulated provider (5c) |
 | 6 | User behaviour tracking | Complete — tracking API, recently viewed, popular datasets, sample activity, retention purge |
-| 7 | Recommendation engine | Implemented — rules + item-item CF hybrid, cold start, time-split evaluation ([EVALUATION.md](docs/EVALUATION.md)); semantic stage planned (Phase 8) |
-| 8 | Generative AI metadata assistant (RAG) | Planned |
+| 7 | Recommendation engine | Complete — rules + item-item CF hybrid, cold start, time-split evaluation ([EVALUATION.md](docs/EVALUATION.md)); semantic stage planned (Phase 8b) |
+| 8 | Generative AI metadata assistant (RAG) | 8a complete — permission-filtered pgvector retrieval, citations, evaluation on 60 questions with 0 leaks; embedding and answerer are Simulated mocks. 8b (real local model, optional local LLM) planned |
 | 9 | Testing, CI/CD, packaging, portfolio material | Planned |
 
 Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
@@ -97,6 +97,8 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai activity load-sample sample_data\user_activity.csv   # optional: behaviour data
 .\.venv\Scripts\python -m datahub_ai recommendations generate     # optional: "Recommended for you" (needs activity)
 .\.venv\Scripts\python -m datahub_ai recommendations evaluate     # optional: Precision/Recall@K on a time hold-out
+.\.venv\Scripts\python -m datahub_ai rag index                    # Assistant: index metadata (re-run after changes)
+npm run rag:eval -w api                       # optional: assistant evaluation on dataset F (docs/EVALUATION.md)
 npm install
 npm run dev                                   # open http://127.0.0.1:5173 and sign in, e.g. as jill.rhodes
 
@@ -123,6 +125,7 @@ datahub_ai/auth/          Password hashing, user loading
 datahub_ai/workflow/      Sample change-request loader
 datahub_ai/activity/      Sample behaviour loader and retention purge
 datahub_ai/recommendations/  Rule + item-CF hybrid recommender, time-split evaluation, batch writer
+datahub_ai/rag/           Metadata chunks, mock embedding (Simulated), incremental pgvector index
 datahub_ai/cli.py         python -m datahub_ai validate | publish | publish-approved | publish-jobs | db | definitions |
                           sync | reconcile | users | change-requests | activity | recommendations
 api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs, activity, recommendations; tests, benchmark

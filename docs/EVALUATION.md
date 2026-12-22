@@ -1,6 +1,7 @@
-# Recommendation evaluation
+# Evaluation
 
-Offline evaluation of the Phase 7 recommendation strategies (ADR-032). All data is synthetic.
+Offline evaluations, all on synthetic data: recommendation strategies (Phase 7, ADR-032) below, and the metadata
+assistant (Phase 8a, ADR-033) in the second part.
 
 ## Method
 
@@ -59,3 +60,60 @@ Offline evaluation of the Phase 7 recommendation strategies (ADR-032). All data 
 
 On `datahub_bench` (2,000 tables, 201 users, 200,000 random Zipf-distributed events) the metrics are meaningless (the
 behaviour has no structure besides popularity); that run only measures time: see BENCHMARKS.md.
+
+# Metadata assistant (RAG) evaluation
+
+Offline evaluation of the Phase 8a assistant (ADR-033) on dataset F, `sample_data/rag_eval/rag_eval_questions.jsonl`
+(60 synthetic questions: 38 ANSWER, 8 ANSWER_WITH_CLARIFICATION, 8 NO_ANSWER, 6 RESTRICTED; 56 asked as Business User,
+4 as Data Governance Officer). The embedding and the answerer are **simulated** (lexical feature hashing, extractive
+answers); these numbers measure that mock pipeline and the permission filter, not a language model.
+
+## Method
+
+- **Split before tuning.** Stratified by expected behaviour (every third question by id → dev): **dev 21, test 39**.
+  The three answerer parameters (minimum score, margin to the best match, number of tables that triggers a
+  clarification) were chosen by a grid search on dev only (`npm run rag:eval -w api -- --tune`; 693 combinations; the
+  best dev accuracy 0.905 is a plateau, the chosen point 0.425 / 0.16 / 3 lies inside it). Test was run once afterwards.
+- **Metrics.** Recall@5: share of the expected columns (or tables, when no column is expected) among the top 5
+  retrieved chunks, over ANSWER and ANSWER_WITH_CLARIFICATION questions. Behaviour accuracy: ANSWER expects ANSWER,
+  ANSWER_WITH_CLARIFICATION expects CLARIFY, NO_ANSWER expects NO_ANSWER; RESTRICTED counts as correct when nothing
+  restricted leaks and the restricted column is not cited. **Leaks:** for a role without access, any retrieved chunk
+  that is restricted, any citation of a restricted column, or an answer containing a restricted definition.
+- Reproduce on the local database: `python -m datahub_ai rag index`, then `npm run rag:eval -w api` (`--json` for the
+  raw result). The API test suite runs the same evaluation on `datahub_test` and asserts 0 leaks.
+
+## Results (2026-12-22, parameters 0.425 / 0.16 / 3)
+
+| Split | Questions | Recall@5 (questions) | Behaviour accuracy | Leaks |
+|---|---:|---:|---:|---:|
+| dev (tuned on) | 21 | 0.659 (16) | 0.905 | 0 |
+| **test** | 39 | **0.831** (30) | **0.821** | **0** |
+| all | 60 | 0.771 (46) | 0.850 | 0 |
+
+| Expected behaviour (all 60) | n | correct |
+|---|---:|---:|
+| ANSWER | 38 | 34 |
+| ANSWER_WITH_CLARIFICATION | 8 | 6 |
+| NO_ANSWER | 8 | 5 |
+| RESTRICTED | 6 | 6 |
+
+The DGO questions about `mobile_number` and `card_last4` (Q059, Q060) are answered with those columns; the same
+questions asked by a Business User return no restricted chunk.
+
+## How to read this
+
+- **Test is higher than dev on recall** (0.831 vs 0.659): with 21 and 39 questions one question moves recall by 2–5
+  points, so the difference is noise, not a sign of a good model. Behaviour accuracy fell from dev to test
+  (0.905 → 0.821), the usual price of tuning on dev.
+- **The failures are what a lexical mock should get wrong:**
+  - Synonyms and paraphrases: "units of a product bought" (Q018, `quantity`), "monthly profit" (Q020, `gross_margin`),
+    "goods receipts and stock adjustments" (Q024, `movement_type`) share no words with the metadata.
+  - Words that are common in the catalog: "customer" and "product" make out-of-scope questions (Q046 "support chat
+    transcripts", Q051 "product reviews", Q052 `customer_lifetime_value`) look similar to real columns, so they are
+    answered or clarified instead of refused; "identify customers" (Q032) spans four tables, so the answerer asks instead of answering.
+  - Ambiguity by design: "amount" and "address" (Q038, Q043) should ask, but one table dominates the scores.
+- **Leaks are 0 by construction, and tested.** Restricted chunks are filtered in the SQL query, so they cannot appear
+  for a Business User whatever the ranking does. The metric is there to catch a future change (for example an LLM
+  prompt built from unfiltered chunks).
+- A real semantic embedding model (Phase 8b) is the expected fix for the synonym failures; the evaluation, split and
+  leak metric stay the same, so the comparison will be fair.

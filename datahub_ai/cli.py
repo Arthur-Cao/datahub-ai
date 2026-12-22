@@ -17,6 +17,7 @@ Usage (from the repository root):
     python -m datahub_ai activity purge [--older-than-days N] [--dry-run] [--json]
     python -m datahub_ai recommendations generate [--k 5] [--json]
     python -m datahub_ai recommendations evaluate [--holdout-days 30] [--json]
+    python -m datahub_ai rag index [--json]
 
 `publish` only previews what a data dictionary would change (dry run). Unity Catalog comments are
 written only by `publish-approved`, from approved governed definitions (ADR-030); only the
@@ -53,6 +54,7 @@ from datahub_ai.db import (READONLY_GROUP, WORKFLOW_GROUP, DbConfigError, DbSett
 from datahub_ai.definitions import import_definitions, record_rejected_import
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
+from datahub_ai.rag import EmbeddingConfigError, embedder_from_env, index_metadata
 from datahub_ai.recommendations import DEFAULT_K, generate_recommendations, run_evaluation
 from datahub_ai.publishing import Publisher, PublishReport, append_run_log, enqueue_unsynced, run_publish_jobs
 from datahub_ai.sync import SYNC_STATUSES, Syncer, SyncMode, entries_with_status, status_summary
@@ -353,6 +355,22 @@ def cmd_recommendations_evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_rag_index(args: argparse.Namespace) -> int:
+    try:
+        model, embed = embedder_from_env()
+    except EmbeddingConfigError as e:
+        raise ConfigError(str(e)) from e
+    with connect(_db_settings()) as conn:
+        report = index_metadata(conn, model, embed)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(f"Metadata index ({report.model}, [Simulated] lexical embeddings): {report.chunks} chunk(s) - "
+              f"{report.inserted} inserted, {report.updated} re-embedded, {report.unchanged} unchanged, "
+              f"{report.deleted} deleted" + ("; HNSW index rebuilt" if report.index_rebuilt else ""))
+    return 0
+
+
 def cmd_definitions_import(args: argparse.Namespace) -> int:
     result = validate_dictionary(args.file, make_provider(args.mock_snapshot))
     with connect(_db_settings()) as conn:
@@ -500,6 +518,12 @@ def build_parser() -> argparse.ArgumentParser:
     rv.add_argument("--holdout-days", type=int, default=30, help="days at the end used as the test window")
     rv.add_argument("--json", action="store_true", help="machine-readable output")
     rv.set_defaults(func=cmd_recommendations_evaluate)
+
+    rg_ = sub.add_parser("rag", help="metadata assistant index (Phase 8a)").add_subparsers(
+        dest="rag_command", required=True)
+    ri = rg_.add_parser("index", help="build/refresh chunks and embeddings (incremental; deletes stale ones)")
+    ri.add_argument("--json", action="store_true", help="machine-readable output")
+    ri.set_defaults(func=cmd_rag_index)
 
     d = sub.add_parser("definitions", help="governed business definitions (master data)").add_subparsers(
         dest="definitions_command", required=True)

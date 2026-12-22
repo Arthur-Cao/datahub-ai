@@ -14,6 +14,42 @@ with `enable_indexscan = off, enable_bitmapscan = off` for the session to show w
 The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
 objects (28 %) — a deliberately harsh case; real definitions are far more varied.
 
+### Phase 8a: metadata assistant (migration 014, 2026-12-22) — noisy host
+
+The seed script now also runs `rag index`: 50,000 chunks (2,000 tables + 48,000 columns, 4.5 % restricted).
+Windows Update (TiWorker), Defender and Explorer kept the host CPU near 100 % for part of these runs, so absolute
+times are upper bounds; the ratios are the point.
+
+| Index operation (Python batch, 50k chunks) | Time |
+|---|---:|
+| First build, rows inserted into the existing HNSW graph (first version) | 405 s |
+| First build, rows loaded then HNSW built once (`should_rebuild`, ADR-033) | 288–362 s |
+| … of which: embedding in pure Python (~1 ms/chunk) + `to_pgvector` text | ~80 s |
+| … of which: `CREATE INDEX … USING hnsw` (`maintenance_work_mem` 64 MB) | 66–129 s |
+| Re-run, nothing changed (build chunks + compare hashes) | 4.9 s |
+| Re-run, 500 chunks changed (1 %, inserted into the graph) | 7.1 s |
+
+`maintenance_work_mem` 256 MB fails in the container (`/dev/shm` is 64 MB by default in Docker); raising it would need
+`shm_size` in docker-compose. The HNSW index is 98 MB, the table with TOAST 217 MB.
+
+**Retrieval quality of the index (50 queries built from bench names, top 8, `prepare=False`):**
+
+| Viewer | HNSW recall@8 vs exact | HNSW median | Exact (seq scan) median |
+|---|---:|---:|---:|
+| Business User (restricted filtered, iterative scan) | 0.998 (min 0.875) | 86 ms | 894 ms |
+| Governance Officer (no filter) | 1.000 | 97 ms | 922 ms |
+
+A single `EXPLAIN ANALYZE` on a quieter moment: HNSW index scan 21.5 ms (2,300 buffers), exact 1,115 ms (129,000
+buffers: every vector is read). A first attempt reported "exact 7 ms" — psycopg had auto-prepared the statement after
+five runs and both variants reused the HNSW plan; measured again without prepared statements.
+
+**HTTP (`npm run bench`, with indexes, quieter of two runs):** assistant column question p50 35.2 / p95 118.2 ms,
+table question 29.6 / 98.7 ms, no similar chunk 32.4 / 78.1 ms; all 900 requests p50 18.8 / p95 112.8 ms — NFR1
+(p95 < 300 ms) still met. The second run was slow across all scenarios (browse p50 120 ms instead of 12 ms) because of
+the host load. In both runs the "index scans disabled" mode aborted at the deep-page scenario with the API's 5 s
+statement timeout (the same query took 1.2–1.4 s in psql at that moment, against ~0.5 s in Phase 5a); a re-run on an
+idle machine is still to do.
+
 ### Phase 7: recommendation batch job (migration 013, 2026-12-22)
 
 On `datahub_bench` (2,000 tables, 201 users, 200,000 events of which 170k are table/column views or clicks), host CPU
