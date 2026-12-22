@@ -1,10 +1,10 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 5b: synthetic data generators,
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 5c: synthetic data generators,
 > the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator, the publisher, the
 > PostgreSQL schema (migrations), governed definitions, the UC structure sync, reconciliation, the catalog REST API,
-> the React catalog UI, sign-in with role-based permissions and the change-request approval workflow are implemented;
-> publishing approved definitions to UC from the workflow is next (5c);
+> the React catalog UI, sign-in with role-based permissions, the change-request approval workflow and the publish job
+> queue for approved definitions are implemented;
 > the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
 > (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
@@ -12,9 +12,9 @@
 
 | Metadata | Master | Written by | Analogy |
 |---|---|---|---|
-| Business definitions: business name, definition, domain, owner, sensitivity | **DataHub** (PostgreSQL `*_definitions`) | Dictionary upload / UI (approval from Phase 5) | Terraform configuration (desired state) |
+| Business definitions: business name, definition, domain, owner, sensitivity | **DataHub** (PostgreSQL `*_definitions`) | UI change requests with approval (Phase 5); dictionary import as bootstrap | Terraform configuration (desired state) |
 | Structure: catalogs, schemas, tables, columns, types | **Unity Catalog** | Whoever creates tables in Databricks | Real infrastructure (actual state) |
-| UC comments | Neither: a **publish target** | DataHub publisher only | `terraform apply` output |
+| UC comments | Neither: a **publish target** | DataHub publish jobs only (ADR-030) | `terraform apply` output |
 
 ## 1. System context
 
@@ -25,7 +25,8 @@ flowchart LR
     XLS --> VAL[Python validation]
     VAL --> WF[Approval workflow<br/>UI: implemented 5b<br/>upload: planned]
     WF -->|APPROVED| DEF[(Governed definitions<br/>master, PostgreSQL)]
-    DEF --> PUB[Publishing pipeline<br/>COMMENT ON TABLE/COLUMN]
+    WF -->|same transaction| JOBS[(metadata_publish_jobs<br/>outbox)]
+    JOBS --> PUB[publish-approved batch job<br/>SKIP LOCKED · retry · COMMENT ON]
   end
 
   subgraph UC["Unity Catalog (authoritative for structure)"]
@@ -39,7 +40,7 @@ flowchart LR
   PUB -->|comments = publish target| MP
   MP -->|structure + current comments| SYNC[Sync pipeline<br/>watermark · hash diff · soft delete · guard]
   SYNC --> PG[(PostgreSQL + pgvector<br/>uc_* tables)]
-  DEF --- REC0[Reconciliation views<br/>IN_SYNC · NOT_PUBLISHED · DRIFTED<br/>UNDOCUMENTED · ORPHANED]
+  DEF --- REC0[Reconciliation views<br/>IN_SYNC · PENDING_PUBLISH · NOT_PUBLISHED<br/>DRIFTED · UNDOCUMENTED · ORPHANED]
   PG --- REC0
 
   subgraph App["Application"]
@@ -68,15 +69,16 @@ flowchart LR
 | Mock UC provider **[Simulated]** | Python | `datahub_ai/metadata/mock_provider.py`: JSON snapshot in `local_data/mock_uc/`, atomic writes, `last_altered` tracking; seeded by `scripts/metadata/init_mock_uc.py` | Library |
 | Databricks provider **[Planned]** | Python | Same interface over the SQL Statement Execution API, after the capability checks pass | Library |
 | Ingestion/validation **[Implemented]** | Python (openpyxl) | `datahub_ai/ingestion/`: read the Excel dictionary with Excel row numbers, validate (14 error codes), compute the MODIFIED/UNCHANGED change preview via `MetadataProvider` | Library + CLI (`python -m datahub_ai validate`), later called by the API |
-| Publishing pipeline **[Implemented]** on the **[Simulated]** provider | Python | `datahub_ai/publishing/`: re-check current comment, skip unchanged (idempotent), detect conflicts, retry transient errors, JSON-lines run log; renders the equivalent Databricks SQL. Approval gate **[Planned, Phase 5]** | Library + CLI (`python -m datahub_ai publish [--apply]`) |
+| Publish jobs **[Implemented, Phase 5c]** on the **[Simulated]** provider | Python | `datahub_ai/publishing/jobs.py`: claim due jobs with `FOR UPDATE SKIP LOCKED`, skip superseded versions and unchanged comments, write the approved text (keeping the replaced comment), back off on transient errors, mark the change request PUBLISHED / PUBLISH_FAILED, audit; then an incremental sync (ADR-030) | `python -m datahub_ai publish-approved`; `publish-jobs enqueue-unsynced` |
+| Dictionary preview **[Implemented]** | Python | `datahub_ai/publishing/publisher.py`: what a data dictionary would change in UC, with the equivalent Databricks SQL (dry run only; `--apply` retired in 5c) | `python -m datahub_ai publish <file>` |
 | PostgreSQL schema **[Implemented]** | SQL | `db/migrations/NNN_*.sql` applied by `datahub_ai/db/migrate.py` (checksums, one transaction, advisory lock); PostgreSQL 17 + pgvector 1.0.0 in Docker | `python -m datahub_ai db migrate` |
 | Governed definitions **[Implemented]** | Python | `datahub_ai/definitions/`: master copy of business metadata, versioned per object; import = validate then upsert in one transaction (bootstrap); UI changes arrive only through approved change requests **[Implemented, Phase 5b]** | `python -m datahub_ai definitions import` (bootstrap) |
 | Sync pipeline **[Implemented]** on the **[Simulated]** provider | Python | `datahub_ai/sync/`: UC **structure** → `uc_*` tables; full + incremental (watermark with overlap), SHA-256 content hashes, soft delete/restore, mass-deletion guard, run log; never writes definitions or UC | `python -m datahub_ai sync` |
 | Reconciliation **[Implemented]** | SQL views + Python | `catalog_table_entries` / `catalog_column_entries` compare definitions with UC comments | `python -m datahub_ai reconcile` |
 | Sample change requests **[Implemented, Phase 5b]** | Python | `datahub_ai/workflow/`: load the open (DRAFT/PENDING_APPROVAL) sample requests, based on the current definitions; rule-breaking rows are skipped and reported | `python -m datahub_ai change-requests load-sample` |
 | User accounts **[Implemented, Phase 5a]** | Python | `datahub_ai/auth/`: scrypt password hashes (ADR-027), load the synthetic users, set passwords (clears lockout, revokes sessions); every change audited | `python -m datahub_ai users load / set-password` |
-| REST API — catalog **[Implemented, Phase 4a]**; auth **[Implemented, Phase 5a]**; workflow **[Implemented, Phase 5b]**; activity, recommendations, assistant **[Planned]** | TypeScript (Express 5, `pg`, zod, helmet, cookie-parser) | `api/`: `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`; `GET /api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; `GET/POST /api/change-requests`, `GET/PATCH /api/change-requests/:id`, `POST …/:id/submit|withdraw|approve|reject`, `GET /api/audit-logs` (sign-in required); public `GET /api/health`. Workflow state machine and transactions (ADR-029). Server-side sessions (ADR-026), role permissions (ADR-028), viewer from the session with the permission filter in SQL (ADR-024); least-privilege DB role (ADR-023); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
-| Frontend — catalog **[Implemented, Phase 4b]**; sign-in **[Implemented, Phase 5a]**; change requests and approvals **[Implemented, Phase 5b]**; upload, assistant **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: login page (safe return path), user menu and sign-out, redirect to login when a session expires; propose-change form, my requests / review queue, request detail with field diff, approve/reject/withdraw and history (5b); catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
+| REST API — catalog **[Implemented, Phase 4a]**; auth **[Implemented, Phase 5a]**; workflow **[Implemented, Phase 5b]**; publish queue **[Implemented, Phase 5c]**; activity, recommendations, assistant **[Planned]** | TypeScript (Express 5, `pg`, zod, helmet, cookie-parser) | `api/`: `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`; `GET /api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; `GET/POST /api/change-requests`, `GET/PATCH /api/change-requests/:id`, `POST …/:id/submit|withdraw|approve|reject`, `GET /api/audit-logs`, `GET /api/publish-jobs`, `POST /api/publish-jobs/:id/retry` (sign-in required); public `GET /api/health`. Workflow state machine and transactions (ADR-029). Server-side sessions (ADR-026), role permissions (ADR-028), viewer from the session with the permission filter in SQL (ADR-024); least-privilege DB role (ADR-023); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
+| Frontend — catalog **[Implemented, Phase 4b]**; sign-in **[Implemented, Phase 5a]**; change requests and approvals **[Implemented, Phase 5b]**; upload, assistant **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: login page (safe return path), user menu and sign-out, redirect to login when a session expires; propose-change form, my requests / review queue, request detail with field diff, approve/reject/withdraw and history (5b); publish status on the request and a Publishing page with retry for DGO/Admin (5c); catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
 | Recommendation engine **[Planned, Phase 7]** | Python (Pandas/NumPy/scikit-learn) | Compute recommendations, write `recommendation_results` | Batch job |
 | Embedding + RAG **[Planned, Phase 8]** | Python (batch embeddings) + TypeScript (query path) | Build chunks, embed, store in pgvector, retrieve, generate answers | Batch + API |
 
@@ -91,10 +93,12 @@ split a Data Engineer knows from "Databricks jobs write tables, BI tools read th
 2. The proposal becomes a change request (`DRAFT`), submitted as `PENDING_APPROVAL` **[Implemented, 5b]**.
 3. A Data Governance Officer other than the requester approves or rejects (row lock, optimistic version check,
    `base_version` staleness check — ADR-029) **[Implemented, 5b]**.
-4. Approval writes the **governed definitions** (master) in the same transaction **[Implemented, 5b]**; publishing →
-   `PUBLISHING` → `PUBLISHED` or `PUBLISH_FAILED` (retryable) **[Planned, 5c]**. `definitions import` still writes
-   definitions directly (bootstrap, no approval).
-5. The sync pipeline re-reads UC **structure and current comments**; the reconciliation views then show, per object,
+4. Approval writes the **governed definitions** (master) and a **publish job** in the same transaction (outbox)
+   **[Implemented, 5b/5c]**; the object shows `PENDING_PUBLISH`. `definitions import` still writes definitions directly
+   (bootstrap, no approval); `publish-jobs enqueue-unsynced` queues them.
+5. The `publish-approved` batch job writes the approved text to UC (`SKIP LOCKED`, backoff, `FAILED` after 5 attempts,
+   retry by a DGO/Admin) and moves the request to `PUBLISHED` / `PUBLISH_FAILED` **[Implemented, 5c, Simulated UC]**.
+6. The sync pipeline re-reads UC **structure and current comments**; the reconciliation views then show, per object,
    whether UC matches the governed definition. A direct edit in Databricks shows as `DRIFTED`; it is never copied
    back into the definitions — the fix is to publish again.
 
@@ -115,7 +119,7 @@ citations → answer, or "insufficient information".
 | `schema_migrations` | migration runner | Applied version, name, SHA-256 checksum |
 | `metadata_sync_runs` | sync | One row per run (`RUNNING` → `SUCCEEDED`/`FAILED`/`ABORTED`), counts (JSONB), `watermark_before/after`, message |
 | `uc_schemas`, `uc_tables`, `uc_columns` | sync only | UC **structure** (actual state): technical properties, current `uc_comment`, `content_hash`, `uc_last_altered`, `is_deleted`/`deleted_at`, `first_seen_at`, `last_changed_at`, `last_changed_run_id`. Unique natural keys (`full_name`); FK chain column → table → schema |
-| `table_definitions`, `column_definitions` | definitions import (UI/approval later) | **Governed definitions** (master): business name, definition, domain, owner (tables), sensitivity (CHECK constraint), `source` (`BASELINE_IMPORT`/`UPLOAD`/`UI`), `version` |
+| `table_definitions`, `column_definitions` | definitions import (bootstrap), approval (5b) | **Governed definitions** (master): business name, definition, domain, owner (tables), sensitivity (CHECK constraint), `source` (`BASELINE_IMPORT`/`UPLOAD`/`UI`), `version` |
 | `definition_import_runs` | definitions import | Each import (`SUCCEEDED`/`REJECTED`), counts, error count |
 | `catalog_table_entries`, `catalog_column_entries` (views) | — | `FULL OUTER JOIN` of UC structure and definitions on `full_name`, with `sync_status` |
 
@@ -148,12 +152,18 @@ disappearing (it is then `ORPHANED`), and the two sides are written by different
 | `*_definitions.last_change_request_id` | Which approved request last changed a definition |
 | `refresh_catalog_search()` | `SECURITY DEFINER` function so the API can refresh the view without owning it (ADR-029) |
 
-### 4.5 Planned (later phases)
+### 4.5 Added in Phase 5c (`011`)
+
+| Object | Purpose / key points |
+|---|---|
+| `metadata_publish_jobs` | One job per approved definition version: status (`PENDING`/`PUBLISHED`/`SKIPPED_UNCHANGED`/`SUPERSEDED`/`FAILED`), `attempts`, `next_attempt_at` (backoff), `last_error`, `previous_comment` (replaced UC text), link to the change request. Partial unique index: one `PENDING` job per object; partial queue index on `next_attempt_at` (ADR-030) |
+| Reconciliation views (replaced in place) | New status `PENDING_PUBLISH`: the definition differs from UC but a job is queued |
+
+### 4.6 Planned (later phases)
 
 | Table | Purpose |
 |---|---|
 | `metadata_access_permissions` | Explicit per-user grants beyond the role (ADR-009) |
-| `metadata_publish_jobs` | Publishing attempts, results, retry counts; also lets reconciliation tell `DRIFTED` (UC edited) from "pending publish" (definition newer) |
 | `user_activity` | Behaviour events |
 | `recommendation_results` | Precomputed recommendations per user and strategy |
 | `metadata_embeddings` | Chunk text, metadata reference, `vector` column (pgvector) |

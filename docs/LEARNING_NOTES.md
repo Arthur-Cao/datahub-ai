@@ -268,3 +268,30 @@ owning it. Fix `search_path` and revoke `EXECUTE` from `PUBLIC`, or the function
 ### 404 instead of 403 for things you may not see
 A Business User asking for someone else's request gets 404 — the same as for a request that does not exist — so IDs
 cannot be probed. Users who may see the request but not act on it get 403.
+
+## Phase 5c
+
+### Transactional outbox
+Problem: "update the database AND call an external system" cannot be one transaction. If the API approved and then
+called Unity Catalog, a crash in between would lose the publish (or a UC call followed by a rollback would publish an
+unapproved text). Fix: write the *intention* (a job row) in the same transaction as the approval; a separate worker
+carries it out later. Same idea as writing to a CDC/staging table that a downstream Databricks job consumes.
+
+### `FOR UPDATE SKIP LOCKED` — a queue in PostgreSQL
+`SELECT … FROM metadata_publish_jobs WHERE status = 'PENDING' … LIMIT 1 FOR UPDATE SKIP LOCKED` gives each worker a
+different row and never makes one worker wait for another — like executors each taking a different partition. No
+message broker is needed for this volume.
+
+### Short transactions, retries without sleeping
+One transaction per job, holding one row lock for one UC call. A transient error does not `sleep()` inside the
+transaction; it records `next_attempt_at = now() + 30 s × 2^(attempt-1)` and moves on. The next run picks the job up
+when it is due. Sleeping while holding a lock would block an approval that wants to supersede that job.
+
+### At-least-once + idempotency = effectively once
+If the worker dies after writing UC but before committing, the job runs again — and finds the comment already equal
+(`SKIPPED_UNCHANGED`). Every external write is preceded by a re-read, like a MERGE that only updates changed rows.
+
+### Supersede instead of queueing every version
+Two approvals of the same column before the worker runs: the second marks the first job `SUPERSEDED`; the worker also
+checks the definition version before writing. Only the newest text reaches UC — like keeping only the latest row per
+key in an SCD1 merge.

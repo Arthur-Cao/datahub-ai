@@ -10,7 +10,8 @@ Transient provider errors are retried with exponential backoff; other errors fai
 immediately. Items are independent: Unity Catalog has no multi-object transaction, so one
 failure does not stop the others, and a re-run finishes the remaining work.
 
-Until the approval workflow exists (Phase 5), callers decide what counts as approved.
+Since Phase 5c the CLI uses this class only for the data dictionary preview (dry run); approved governed
+definitions are published by `jobs.run_publish_jobs` (ADR-030).
 """
 
 from __future__ import annotations

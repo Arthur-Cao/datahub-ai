@@ -98,9 +98,12 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 5b.1 | Migration 010: `change_requests`, `approval_history`, `last_change_request_id`, view-refresh function | Done |
 | 5b.2 | Workflow state machine + endpoints; approval transaction with row locks and version checks | Done (ADR-029) |
 | 5b.3 | UI: propose change, my requests, approval queue with diff, request timeline | Done |
-| 5b.4 | Tests: unauthorised/self approval → 403, concurrent approvals → one 200 + one 409, stale base → 409, audit | Done — 272 / 134 / 32 passed; commit waiting for approval |
+| 5b.4 | Tests: unauthorised/self approval → 403, concurrent approvals → one 200 + one 409, stale base → 409, audit | Done — 272 / 134 / 32 passed (`dfb9d45`) |
 | 5b.5 | Load the 32 open sample requests (DRAFT + PENDING_APPROVAL) | Done — 30 loaded, 2 skipped by rule |
-| 5c.1 | `publish-approved` batch job, `metadata_publish_jobs`, retry; retire Excel `publish --apply` | Planned |
+| 5c.1 | Migration 011 `metadata_publish_jobs`, `PENDING_PUBLISH` status; outbox insert in the approval transaction | Done (ADR-030) |
+| 5c.2 | `publish-approved` batch job (`SKIP LOCKED`, backoff, superseded/unchanged, request status, audit, sync); `publish-jobs enqueue-unsynced` | Done |
+| 5c.3 | API list/retry endpoints; UI publish status and Publishing page | Done |
+| 5c.4 | Retire Excel `publish --apply`; tests, measurements, review and commit | Done — 280 / 141 / 35 passed; commit waiting for approval |
 
 ## Milestones
 

@@ -149,11 +149,14 @@ describe("approval (separation of duties)", () => {
     expect(await auditActions(r.requestId)).toEqual([
       "CHANGE_REQUEST_CREATED:U003", "CHANGE_REQUEST_SUBMITTED:U003", "CHANGE_REQUEST_APPROVED:U010"]);
 
-    // After the background refresh, the catalog shows the new definition -- DRIFTED until it is published (5c).
+    // The approval queued a publish job in the same transaction (outbox, ADR-030).
+    expect(ok.body.publishJob).toMatchObject({ status: "PENDING", definitionVersion: after.version, attempts: 0 });
+
+    // After the background refresh, the catalog shows the new definition -- PENDING_PUBLISH until the batch job runs.
     await refresher.idle();
     const detail = await business.get(`/api/tables/${FS}`);
     const c = detail.body.columns.find((x: { fullName: string }) => x.fullName === target);
-    expect(c).toMatchObject({ businessDefinition: after.business_definition, syncStatus: "DRIFTED",
+    expect(c).toMatchObject({ businessDefinition: after.business_definition, syncStatus: "PENDING_PUBLISH",
                               definitionVersion: after.version });
   });
 
@@ -289,6 +292,78 @@ describe("undocumented objects", () => {
   });
 });
 
+describe("publish queue (ADR-030)", () => {
+  async function jobsFor(fullName: string) {
+    const { rows } = await owner.query<{ job_id: string; status: string; change_request_id: string | null }>(
+      "SELECT job_id, status, change_request_id FROM metadata_publish_jobs WHERE full_name = $1 ORDER BY job_id", [fullName]);
+    return rows.map((r) => ({ ...r, job_id: Number(r.job_id), change_request_id: Number(r.change_request_id) }));
+  }
+
+  async function approved(fullName: string, text: string) {
+    const r = await create(business, fullName, text, { submit: true });
+    const res = await act(governance, r.requestId, "approve", { version: r.version });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body as { requestId: number; publishJob: { jobId: number } };
+  }
+
+  it("a newer approval supersedes the older pending job, so only the latest version is published", async () => {
+    const target = col("cost_of_goods_sold");
+    const first = await approved(target, "Purchase cost of goods sold, first wording.");
+    const second = await approved(target, "Purchase cost of goods sold, second wording.");
+    expect(await jobsFor(target)).toEqual([
+      { job_id: first.publishJob.jobId, status: "SUPERSEDED", change_request_id: first.requestId },
+      { job_id: second.publishJob.jobId, status: "PENDING", change_request_id: second.requestId },
+    ]);
+  });
+
+  it("a refused (rolled-back) approval leaves no job behind", async () => {
+    const target = col("operating_expenses");
+    const r = await create(business, target, "Operating expenses of the business unit.", { submit: true });
+    await owner.query("UPDATE column_definitions SET version = version + 1 WHERE full_name = $1", [target]);
+    const res = await act(governance, r.requestId, "approve", { version: r.version });
+    expect([res.status, res.body.error.code]).toEqual([409, "STALE_REQUEST"]);
+    expect(await jobsFor(target)).toEqual([]);
+  });
+
+  it("lists jobs for reviewers and administrators only", async () => {
+    for (const agent of [business, engineer]) expect((await agent.get("/api/publish-jobs")).status).toBe(403);
+    const res = await governance.get("/api/publish-jobs").query({ status: "PENDING" });
+    expect(res.status).toBe(200);
+    expect(res.body.items.length).toBeGreaterThan(0);
+    expect(res.body.items.every((j: { status: string }) => j.status === "PENDING")).toBe(true);
+    expect(res.body.total).toBe(res.body.counts.PENDING);
+    expect((await admin.get("/api/publish-jobs")).status).toBe(200);
+  });
+
+  it("lets a DGO or Administrator re-queue a FAILED job, which re-opens the request for publishing", async () => {
+    const target = "ecommerce_dev.inventory.stock_movement.movement_type";
+    const a = await approved(target, "Kind of stock movement, e.g. RECEIPT or SALE.");
+    // What the batch job records after the last attempt fails:
+    await owner.query("UPDATE metadata_publish_jobs SET status = 'FAILED', attempts = 5, last_error = 'timeout', " +
+                      "finished_at = now() WHERE job_id = $1", [a.publishJob.jobId]);
+    await owner.query("UPDATE change_requests SET status = 'PUBLISH_FAILED' WHERE request_id = $1", [a.requestId]);
+
+    for (const agent of [business, engineer]) {
+      expect((await agent.post(`/api/publish-jobs/${a.publishJob.jobId}/retry`).send({})).status).toBe(403);
+    }
+    const ok = await admin.post(`/api/publish-jobs/${a.publishJob.jobId}/retry`).send({});
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    const again = await governance.post(`/api/publish-jobs/${a.publishJob.jobId}/retry`).send({});
+    expect([again.status, again.body.error.code]).toEqual([409, "INVALID_STATE"]);
+    expect((await governance.post("/api/publish-jobs/999999/retry").send({})).status).toBe(404);
+
+    const detail = await business.get(`/api/change-requests/${a.requestId}`);
+    expect(detail.body.status).toBe("APPROVED");
+    expect(detail.body.publishJob).toMatchObject({ status: "PENDING", attempts: 0 });
+    expect(detail.body.history.at(-1)).toMatchObject({ fromStatus: "PUBLISH_FAILED", toStatus: "APPROVED",
+                                                       actor: USERS.admin });
+    const { rows: [audit] } = await owner.query<{ action: string; actor_user_id: string }>(
+      "SELECT action, actor_user_id FROM audit_logs WHERE entity_type = 'PUBLISH_JOB' AND entity_id = $1",
+      [String(a.publishJob.jobId)]);
+    expect(audit).toEqual({ action: "PUBLISH_RETRY_REQUESTED", actor_user_id: "U011" });
+  });
+});
+
 describe("audit trail and least privilege", () => {
   it("serves the audit log to reviewers and administrators only", async () => {
     expect((await business.get("/api/audit-logs")).status).toBe(403);
@@ -306,6 +381,9 @@ describe("audit trail and least privilege", () => {
   });
 
   it.each([
+    "DELETE FROM metadata_publish_jobs",
+    "UPDATE metadata_publish_jobs SET previous_comment = 'x'",
+    "UPDATE metadata_publish_jobs SET definition_version = 1",
     "DELETE FROM change_requests",
     "UPDATE change_requests SET requester_id = 'U010'",
     "UPDATE table_definitions SET full_name = 'x'",

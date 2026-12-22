@@ -44,18 +44,24 @@ def test_publish_is_a_dry_run_by_default(capsys, baseline_snapshot, tmp_path):
     assert json.loads(log.read_text(encoding="utf-8"))["dry_run"] is True
 
 
-def test_publish_apply_then_rerun_is_idempotent(capsys, baseline_snapshot, tmp_path):
-    args = ["--mock-snapshot", str(baseline_snapshot), "publish", "--apply", "--json",
-            "--run-log", str(tmp_path / "runs.jsonl"), str(CASES / "valid_special_characters.xlsx")]
-    code1, out1, _ = run(capsys, *args)
-    code2, out2, _ = run(capsys, *args)
-    assert code1 == 0 and json.loads(out1)["publish"]["counts"] == {"PUBLISHED": 5}
-    assert code2 == 0 and json.loads(out2)["publish"]["counts"] == {"SKIPPED_UNCHANGED": 5}
+def test_publish_preview_json_lists_would_publish(capsys, baseline_snapshot, tmp_path):
+    code, out, _ = run(capsys, "--mock-snapshot", str(baseline_snapshot), "publish", "--json",
+                       "--run-log", str(tmp_path / "runs.jsonl"), str(CASES / "valid_special_characters.xlsx"))
+    assert code == 0 and json.loads(out)["publish"]["counts"] == {"WOULD_PUBLISH": 5}
+
+
+def test_publish_apply_is_retired(capsys, baseline_snapshot, tmp_path):
+    """Phase 5c: UC comments are written only from approved definitions, never straight from a file."""
+    before = baseline_snapshot.read_bytes()
+    code, _, err = run(capsys, "--mock-snapshot", str(baseline_snapshot), "publish", "--apply",
+                       "--run-log", str(tmp_path / "runs.jsonl"), str(CASES / "valid_special_characters.xlsx"))
+    assert code == 2 and "retired" in err and "publish-approved" in err
+    assert baseline_snapshot.read_bytes() == before and not (tmp_path / "runs.jsonl").exists()
 
 
 def test_publish_refuses_invalid_file(capsys, baseline_snapshot, tmp_path):
     before = baseline_snapshot.read_bytes()
-    code, out, _ = run(capsys, "--mock-snapshot", str(baseline_snapshot), "publish", "--apply",
+    code, out, _ = run(capsys, "--mock-snapshot", str(baseline_snapshot), "publish",
                        "--run-log", str(tmp_path / "runs.jsonl"), str(CASES / "invalid_duplicate_records.xlsx"))
     assert code == 1 and "Nothing published" in out
     assert baseline_snapshot.read_bytes() == before and not (tmp_path / "runs.jsonl").exists()

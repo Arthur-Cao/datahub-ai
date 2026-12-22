@@ -65,7 +65,8 @@ explain it in technical interviews.
 
 - Flow: Excel data dictionary / UI → Python validation → approval workflow → governed definitions
   (PostgreSQL) → publish comments to UC; UC structure → sync pipeline → PostgreSQL `uc_*` tables →
-  reconciliation views (`IN_SYNC`/`NOT_PUBLISHED`/`DRIFTED`/`UNDOCUMENTED`/`ORPHANED`) → Node.js REST API → React.
+  reconciliation views (`IN_SYNC`/`PENDING_PUBLISH`/`NOT_PUBLISHED`/`DRIFTED`/`UNDOCUMENTED`/`ORPHANED`) → Node.js REST
+  API → React.
 - Schema changes only via new files in `db/migrations/NNN_name.sql`; never edit an applied migration.
 - The API connects as a member of `datahub_readonly` + `datahub_workflow` (narrow, column-level writes, no DELETE).
   Every endpoint except `/api/health` and login requires a session; the viewer comes only from the session
@@ -76,6 +77,9 @@ explain it in technical interviews.
 - Governed definitions change through approved change requests (ADR-029): one transaction per action with a row lock,
   the client's `version`, and a `base_version` staleness check; no self-review (API + CHECK). Do not refresh
   `catalog_search` inside the approval transaction (measured ~3 s at 50k objects); use the background refresher.
+- UC comments are written only by the publish job queue (ADR-030): the approval inserts the job in the same transaction
+  (outbox); `publish-approved` claims jobs with `FOR UPDATE SKIP LOCKED`, one short transaction per job, no sleeping
+  while holding a lock. The mock provider is single-writer: run one worker at a time against it.
 - API test files run in alphabetical order (custom sequencer): `workflow.test.ts` changes definitions and runs last.
 - Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
@@ -108,9 +112,9 @@ python -m venv .venv
 .\.venv\Scripts\python -m scripts.databricks.generate_sql --output-dir databricks/sql
 .\.venv\Scripts\python -m scripts.metadata.init_mock_uc [--empty] [--force]
 
-# Validate / publish a data dictionary (publish is a dry run unless --apply; mock provider only)
+# Validate / preview a data dictionary (publish is a dry run only; --apply was retired in Phase 5c)
 .\.venv\Scripts\python -m datahub_ai validate <file.xlsx> [--json]
-.\.venv\Scripts\python -m datahub_ai publish <file.xlsx> [--apply] [--json]
+.\.venv\Scripts\python -m datahub_ai publish <file.xlsx> [--json]
 
 # PostgreSQL (Docker Desktop must be running; credentials in the git-ignored .env)
 docker compose up -d --wait
@@ -118,6 +122,8 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai definitions import <file.xlsx> [--json]   # bootstrap, no approval yet
 .\.venv\Scripts\python -m datahub_ai sync [--mode full|incremental] [--allow-mass-delete] [--json]
 .\.venv\Scripts\python -m datahub_ai reconcile [--show STATUS ...] [--json]
+.\.venv\Scripts\python -m datahub_ai publish-jobs enqueue-unsynced [--json]   # queue never-published definitions
+.\.venv\Scripts\python -m datahub_ai publish-approved [--limit N] [--no-sync] [--json]   # mock provider only
 .\.venv\Scripts\python -m datahub_ai db create-api-role      # least-privilege login for the API (POSTGRES_API_*)
 .\.venv\Scripts\python -m datahub_ai users load sample_data/users.csv   # 50 demo users, password DEMO_USER_PASSWORD
 .\.venv\Scripts\python -m datahub_ai users set-password <username>     # prompts; clears lockout, revokes sessions

@@ -10,7 +10,7 @@ import type { Viewer } from "../viewer.js";
 
 export const OBJECT_TYPES = ["TABLE", "COLUMN"] as const;
 export const SENSITIVITIES = ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const;
-export const SYNC_STATUSES = ["IN_SYNC", "NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED", "ORPHANED"] as const;
+export const SYNC_STATUSES = ["IN_SYNC", "PENDING_PUBLISH", "NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED", "ORPHANED"] as const;
 
 export interface SearchParams {
   q?: string;

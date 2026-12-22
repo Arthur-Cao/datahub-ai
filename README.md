@@ -19,7 +19,7 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 2 | Data dictionary ingestion, validation, publishing | Complete — publishing runs on the Simulated provider only |
 | 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | Complete — sync source is the Simulated provider |
 | 4 | React frontend + Node.js REST API, metadata browsing | Complete — search API (p95 < 100 ms at 50k objects) and catalog UI |
-| 5 | Authentication, approval workflow, audit | **In progress** — sign-in, roles and audit log done (5a); change requests and approval in review (5b); publishing from the workflow planned (5c) |
+| 5 | Authentication, approval workflow, audit | **In review** — sign-in, roles and audit log (5a), change requests and approval (5b), publishing approved definitions through a job queue to the Simulated provider (5c) |
 | 6 | User behaviour tracking | Planned |
 | 7 | Recommendation engine | Planned |
 | 8 | Generative AI metadata assistant (RAG) | Planned |
@@ -35,12 +35,13 @@ Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
   find objects with missing definitions.
 - **Data dictionary ingestion** — upload an Excel template; validate format, existence, duplicates and data types;
   preview changes against current Unity Catalog comments.
-- **Approval workflow** — `DRAFT → PENDING_APPROVAL → APPROVED/REJECTED → PUBLISHING → PUBLISHED/PUBLISH_FAILED`,
-  with role-based access control and an audit trail.
+- **Approval workflow** — `DRAFT → PENDING_APPROVAL → APPROVED/REJECTED → PUBLISHED/PUBLISH_FAILED`,
+  with role-based access control, separation of duties, optimistic concurrency and an audit trail.
 - **Governed definitions, publishing and synchronisation** — business definitions are mastered in DataHub and
-  published to Unity Catalog with `COMMENT ON TABLE/COLUMN`; Unity Catalog structure is synced to PostgreSQL
+  published to Unity Catalog with `COMMENT ON TABLE/COLUMN` by a retrying job queue (transactional outbox,
+  `SKIP LOCKED`); Unity Catalog structure is synced to PostgreSQL
   (watermark + hash change detection, soft delete, mass-deletion guard) and reconciled with the definitions to show
-  what is in sync, not yet published, drifted, undocumented or orphaned.
+  what is in sync, pending publish, not yet published, drifted, undocumented or orphaned.
 - **Recommendations** — rule-based, collaborative filtering and semantic recommendations, evaluated with Precision@K / Recall@K.
 - **RAG metadata assistant** — permission-aware retrieval over pgvector with source citations.
 
@@ -77,9 +78,8 @@ python -m venv .venv
 # Validate a data dictionary and preview changes against the mock Unity Catalog
 .\.venv\Scripts\python -m datahub_ai validate sample_data\validation_cases\valid_single_quotes.xlsx
 
-# Publish: dry run (shows the Databricks SQL), then apply to the mock
+# Preview what a dictionary would change in UC (dry run, shows the Databricks SQL)
 .\.venv\Scripts\python -m datahub_ai publish sample_data\validation_cases\valid_single_quotes.xlsx
-.\.venv\Scripts\python -m datahub_ai publish sample_data\validation_cases\valid_single_quotes.xlsx --apply
 
 # PostgreSQL: copy .env.example to .env and set POSTGRES_PASSWORD, start Docker Desktop, then
 docker compose up -d --wait
@@ -87,6 +87,8 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai sync --mode full                              # UC structure -> PostgreSQL
 .\.venv\Scripts\python -m datahub_ai definitions import sample_data\data_dictionary.xlsx
 .\.venv\Scripts\python -m datahub_ai reconcile                                     # definitions vs UC comments
+.\.venv\Scripts\python -m datahub_ai publish-jobs enqueue-unsynced                  # queue unpublished definitions
+.\.venv\Scripts\python -m datahub_ai publish-approved                               # publish queued/approved ones
 
 # Web app: least-privilege API role (POSTGRES_API_USER/PASSWORD in .env), demo users, then API + UI
 .\.venv\Scripts\python -m datahub_ai db create-api-role
@@ -101,21 +103,25 @@ npm run test:api
 npm run test:web
 ```
 
-`publish --apply` writes only to the local **simulated** Unity Catalog and `definitions import` writes definitions
-directly; both stand in for an approved change request until the approval workflow exists (Phase 5).
+Changes made in the UI are approved by a Data Governance Officer and then published by `publish-approved` (run it
+after approving). Publishing writes only to the local **simulated** Unity Catalog. `definitions import` is the
+bootstrap path and writes definitions without approval.
 
 ## Repository layout (current)
 
 ```
 datahub_ai/metadata/      MetadataProvider interface, mock (Simulated) Unity Catalog, identifier/escaping, comment SQL
 datahub_ai/ingestion/     Excel data dictionary reader and validator (change preview)
-datahub_ai/publishing/    Publisher (idempotent, conflict-aware, retries, run log)
+datahub_ai/publishing/    Publish job queue (SKIP LOCKED, backoff, audit) and dictionary preview
 datahub_ai/db/            PostgreSQL settings, connections, migration runner
 datahub_ai/definitions/   Governed definitions (master business metadata) import
 datahub_ai/sync/          UC structure sync (watermark, hashes, soft delete, guard) and reconciliation
-datahub_ai/cli.py         python -m datahub_ai validate | publish | db | definitions | sync | reconcile
-api/                      Read-only catalog REST API (Express + TypeScript), tests, benchmark
-web/                      Catalog UI (React + Vite + Tailwind), component/page tests
+datahub_ai/auth/          Password hashing, user loading
+datahub_ai/workflow/      Sample change-request loader
+datahub_ai/cli.py         python -m datahub_ai validate | publish | publish-approved | publish-jobs | db | definitions |
+                          sync | reconcile | users | change-requests
+api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs; tests, benchmark
+web/                      UI (React + Vite + Tailwind): catalog, sign-in, requests, publishing; page tests
 db/migrations/            Numbered SQL migrations (PostgreSQL 17 + pgvector)
 docker-compose.yml        Local PostgreSQL (loopback only)
 scripts/synthetic_data/   Synthetic data generators (catalog_spec.py is the single source of truth)

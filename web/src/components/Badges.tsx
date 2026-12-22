@@ -19,6 +19,8 @@ export function RequestStatusBadge({ status }: { status: RequestStatus }) {
 const STATUS: Record<SyncStatus, { label: string; className: string; help: string }> = {
   IN_SYNC: { label: "In sync", className: "bg-emerald-100 text-emerald-800 ring-emerald-200",
              help: "The Unity Catalog comment equals the approved definition." },
+  PENDING_PUBLISH: { label: "Pending publish", className: "bg-indigo-100 text-indigo-800 ring-indigo-200",
+                     help: "A newly approved definition is queued for publishing to Unity Catalog." },
   NOT_PUBLISHED: { label: "Not published", className: "bg-sky-100 text-sky-800 ring-sky-200",
                    help: "An approved definition exists but Unity Catalog has no comment yet." },
   DRIFTED: { label: "Drifted", className: "bg-amber-100 text-amber-900 ring-amber-200",

@@ -2,7 +2,7 @@
 
 export const OBJECT_TYPES = ["TABLE", "COLUMN"] as const;
 export const SENSITIVITIES = ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const;
-export const SYNC_STATUSES = ["IN_SYNC", "NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED", "ORPHANED"] as const;
+export const SYNC_STATUSES = ["IN_SYNC", "PENDING_PUBLISH", "NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED", "ORPHANED"] as const;
 
 export type ObjectType = (typeof OBJECT_TYPES)[number];
 export type Sensitivity = (typeof SENSITIVITIES)[number];
@@ -107,6 +107,8 @@ export interface ChangeRequest {
   submittedAt: string | null;
   reviewedAt: string | null;
   allowedActions: RequestAction[];
+  publishJob: { jobId: number; status: PublishJobStatus; definitionVersion: number; attempts: number;
+                lastError: string | null; createdAt: string; finishedAt: string | null } | null;
   history: Array<{ fromStatus: RequestStatus | null; toStatus: RequestStatus; actor: string | null;
                    comment: string | null; occurredAt: string }>;
 }
@@ -125,6 +127,29 @@ export interface RequestSummary {
 }
 
 export interface RequestList { items: RequestSummary[]; total: number; page: number; pageSize: number }
+
+/** Publish jobs (mirrors api/src/publishing/routes.ts). */
+export const PUBLISH_JOB_STATUSES = ["PENDING", "PUBLISHED", "SKIPPED_UNCHANGED", "SUPERSEDED", "FAILED"] as const;
+export type PublishJobStatus = (typeof PUBLISH_JOB_STATUSES)[number];
+
+export interface PublishJob {
+  jobId: number;
+  objectType: ObjectType;
+  fullName: string;
+  definitionVersion: number;
+  status: PublishJobStatus;
+  attempts: number;
+  nextAttemptAt: string;
+  lastError: string | null;
+  previousComment: string | null;
+  requestId: number | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface PublishJobList {
+  items: PublishJob[]; total: number; page: number; pageSize: number; counts: Record<PublishJobStatus, number>;
+}
 
 export interface Overview {
   counts: Record<ObjectType, Record<SyncStatus, number>>;

@@ -1,9 +1,11 @@
 /**
  * The change-request state machine (ADR-029) as pure functions: who may do what, from which state.
  *
- *   DRAFT --submit--> PENDING_APPROVAL --approve--> APPROVED --(5c publish job)--> PUBLISHING --> PUBLISHED
- *     |  \--edit--> DRAFT          |   \--reject--> REJECTED                                 \--> PUBLISH_FAILED
- *     \-------withdraw-------------+--> WITHDRAWN
+ *   DRAFT --submit--> PENDING_APPROVAL --approve--> APPROVED --(publish job, ADR-030)--> PUBLISHED
+ *     |  \--edit--> DRAFT          |   \--reject--> REJECTED      ^                \--> PUBLISH_FAILED
+ *     \-------withdraw-------------+--> WITHDRAWN                 \------(retry by DGO/Admin)----/
+ * The publish transitions are made by the Python batch job and the publish-job retry, not by these user actions.
+ * PUBLISHING exists in the schema but is unused: a job is "in progress" while its row is locked (ADR-030).
  *
  * Permission errors (403) are checked before state errors (409), so a user without the right never learns more.
  */

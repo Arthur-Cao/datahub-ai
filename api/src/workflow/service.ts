@@ -198,6 +198,23 @@ export async function rejectRequest(db: Database, actor: AuthUser, id: number, v
 }
 
 /**
+ * Transactional outbox (ADR-030): the publish job is written in the approval transaction, so an approved definition
+ * always has a job and a rolled-back approval never leaves one. An older pending job for the same object is
+ * superseded first -- only the newest version needs publishing. (If the batch job is publishing that older job right
+ * now, this UPDATE waits for its row lock; afterwards the row is no longer PENDING and is left alone.)
+ */
+async function enqueuePublish(tx: Queryable, type: ObjectType, fullName: string, definitionVersion: number,
+                              requestId: number): Promise<number> {
+  await tx.query(
+    `UPDATE metadata_publish_jobs SET status = 'SUPERSEDED', updated_at = now(), finished_at = now()
+      WHERE object_type = $1 AND full_name = $2 AND status = 'PENDING'`, [type, fullName]);
+  const { rows: [job] } = await tx.query<{ job_id: string }>(
+    `INSERT INTO metadata_publish_jobs (object_type, full_name, definition_version, change_request_id)
+     VALUES ($1, $2, $3, $4) RETURNING job_id`, [type, fullName, definitionVersion, requestId]);
+  return Number(job!.job_id);
+}
+
+/**
  * Approve: the proposal becomes the governed definition, in the same transaction as the status change.
  * The definition row is locked and must still have the version the request was based on.
  */
@@ -253,9 +270,10 @@ export async function approveRequest(db: Database, actor: AuthUser, id: number, 
       `UPDATE change_requests SET status = 'APPROVED', reviewer_id = $2, review_comment = $3, reviewed_at = now(),
               version = version + 1, updated_at = now() WHERE request_id = $1`, [id, actor.userId, comment]);
     await history(tx, id, r.status, "APPROVED", actor.userId, comment);
+    const jobId = await enqueuePublish(tx, r.object_type, r.full_name, newVersion, id);
     await audit(tx, "CHANGE_REQUEST_APPROVED", actor.userId, entity(id), {
       fullName: r.full_name, objectType: r.object_type, before: r.current_values, after: p,
-      definitionVersion: newVersion, comment,
+      definitionVersion: newVersion, comment, publishJobId: jobId,
     });
     return { definitionVersion: newVersion };
   });
@@ -269,6 +287,9 @@ export interface RequestView {
   definitionRestricted: boolean; justification: string | null; requester: string; requesterId: string;
   reviewer: string | null; reviewComment: string | null; externalRef: string | null; createdAt: Date;
   submittedAt: Date | null; reviewedAt: Date | null; allowedActions: Action[];
+  /** The latest publish job created by this request's approval, if any (ADR-030). */
+  publishJob: { jobId: number; status: string; definitionVersion: number; attempts: number; lastError: string | null;
+                createdAt: Date; finishedAt: Date | null } | null;
   history: Array<{ fromStatus: string | null; toStatus: string; actor: string | null; comment: string | null;
                    occurredAt: Date }>;
 }
@@ -301,12 +322,17 @@ export async function getRequest(db: Queryable, actor: AuthUser, id: number): Pr
             h.occurred_at AS "occurredAt"
        FROM approval_history h LEFT JOIN users u ON u.user_id = h.actor_user_id
       WHERE h.request_id = $1 ORDER BY h.history_id`, [id]);
+  const { rows: [job] } = await db.query<NonNullable<RequestView["publishJob"]>>(
+    `SELECT job_id::float8 AS "jobId", status, definition_version AS "definitionVersion", attempts,
+            last_error AS "lastError", created_at AS "createdAt", finished_at AS "finishedAt"
+       FROM metadata_publish_jobs WHERE change_request_id = $1 ORDER BY job_id DESC LIMIT 1`, [id]);
   return {
     requestId: Number(r.request_id), objectType: r.object_type, fullName: r.full_name, status: r.status,
     version: r.version, baseVersion: r.base_version, ...mask(r, actor), justification: r.justification,
     requester: r.requester, requesterId: r.requester_id, reviewer: r.reviewer, reviewComment: r.review_comment,
     externalRef: r.external_ref, createdAt: r.created_at, submittedAt: r.submitted_at, reviewedAt: r.reviewed_at,
-    allowedActions: allowedActions({ status: r.status, requesterId: r.requester_id }, actor), history: hist,
+    allowedActions: allowedActions({ status: r.status, requesterId: r.requester_id }, actor),
+    publishJob: job ?? null, history: hist,
   };
 }
 

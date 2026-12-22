@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api } from "../api/client";
-import type { ChangeRequest, GovernedValues } from "../api/types";
+import type { ChangeRequest, GovernedValues, PublishJobStatus } from "../api/types";
 import { RequestStatusBadge } from "../components/Badges";
 import { ErrorMessage, Loading, RestrictedNote } from "../components/Feedback";
 import { formatDateTime } from "../hooks";
@@ -27,6 +27,27 @@ export function RequestDetailPage() {
     return <ErrorMessage error={query.error} />;
   }
   return <RequestView r={query.data} />;
+}
+
+const PUBLISH_TEXT: Record<PublishJobStatus, string> = {
+  PENDING: "Queued: the approved definition will be written to Unity Catalog by the next publishing run.",
+  PUBLISHED: "Published: the Unity Catalog comment now equals the approved definition.",
+  SKIPPED_UNCHANGED: "Published: Unity Catalog already had this text, nothing needed to change.",
+  SUPERSEDED: "Superseded: a later approved change to this object replaced this one before it was published.",
+  FAILED: "Publishing failed. A Data Governance Officer or Administrator can retry it on the Publishing page.",
+};
+
+function PublishPanel({ job }: { job: NonNullable<ChangeRequest["publishJob"]> }) {
+  const tone = job.status === "FAILED" ? "border-red-200 bg-red-50 text-red-900"
+    : job.status === "PENDING" ? "border-indigo-200 bg-indigo-50 text-indigo-900" : "border-slate-200 bg-white text-slate-700";
+  return (
+    <section className={`rounded-lg border p-3 text-sm ${tone}`} aria-label="Publishing">
+      <p><span className="font-medium">Publish job #{job.jobId}</span> (definition v{job.definitionVersion}) — {PUBLISH_TEXT[job.status]}</p>
+      {job.status === "PENDING" && job.attempts > 0 && <p className="mt-1">Retrying after {job.attempts} failed attempt(s).</p>}
+      {job.lastError && <p className="mt-1 font-mono text-xs">{job.lastError}</p>}
+      <p className="mt-1 text-xs opacity-75">Publishing targets the <strong>simulated</strong> Unity Catalog.</p>
+    </section>
+  );
 }
 
 function RequestView({ r }: { r: ChangeRequest }) {
@@ -122,9 +143,7 @@ function RequestView({ r }: { r: ChangeRequest }) {
       {r.status === "PENDING_APPROVAL" && r.allowedActions.includes("withdraw") && (
         <p className="text-xs text-slate-500">A Data Governance Officer other than you will review this request.</p>
       )}
-      {r.status === "APPROVED" && (
-        <p className="text-sm text-slate-600">The definition is approved in DataHub. Publishing it to Unity Catalog is a separate step (planned, Phase 5c).</p>
-      )}
+      {r.publishJob && <PublishPanel job={r.publishJob} />}
 
       <section className="space-y-2">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">History</h2>
@@ -132,7 +151,8 @@ function RequestView({ r }: { r: ChangeRequest }) {
           {r.history.map((h, i) => (
             <li key={i} className="text-slate-700">
               <span className="text-slate-500">{formatDateTime(h.occurredAt)}</span> · {h.fromStatus ? `${h.fromStatus} → ` : "created as "}
-              <strong>{h.toStatus}</strong>{h.actor && <> by {h.actor}</>}{h.comment && <> — “{h.comment}”</>}
+              <strong>{h.toStatus}</strong>{h.actor ? <> by {h.actor}</> : h.fromStatus && <> by the publishing job</>}
+              {h.comment && <> — “{h.comment}”</>}
             </li>
           ))}
         </ol>

@@ -7,7 +7,7 @@ import { ErrorMessage, Loading } from "../components/Feedback";
 import { formatDateTime } from "../hooks";
 
 const CARD_TONE: Record<string, string> = {
-  IN_SYNC: "border-emerald-200", NOT_PUBLISHED: "border-sky-200", DRIFTED: "border-amber-300",
+  IN_SYNC: "border-emerald-200", PENDING_PUBLISH: "border-indigo-200", NOT_PUBLISHED: "border-sky-200", DRIFTED: "border-amber-300",
   UNDOCUMENTED: "border-rose-300", ORPHANED: "border-slate-300",
 };
 
@@ -57,7 +57,7 @@ function StatusCards({ type, counts }: { type: ObjectType; counts: Record<string
       <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
         {type === "TABLE" ? "Tables" : "Columns"} ({total.toLocaleString("en-US")})
       </h2>
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {SYNC_STATUSES.map((status) => (
           <Link key={status} to={`/?type=${type}&status=${status}`} title={statusHelp(status)}
                 className={`rounded-lg border-2 bg-white p-4 shadow-sm transition hover:shadow-md ${CARD_TONE[status]}`}>

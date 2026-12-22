@@ -14,7 +14,25 @@ with `enable_indexscan = off, enable_bitmapscan = off` for the session to show w
 The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
 objects (28 %) — a deliberately harsh case; real definitions are far more varied.
 
-### Result: with sign-in (Phase 5a, migration 009, current) — NFR1 met
+### Re-check after Phase 5c (migration 011, 2026-12-22) — NFR1 still met, noisy run
+
+Migration 011 adds a `PENDING_PUBLISH` branch (an `EXISTS` on `metadata_publish_jobs`) to the reconciliation views that
+`catalog_search` is built from; the search queries and the view's columns did not change. Three `npm run bench` runs on
+the same laptop while other software kept the CPU at ~30–70 %:
+
+| Run | all 540 requests p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|
+| 1 | 39.5 | 200.5 | 431.7 |
+| 2 | 15.5 | 137.3 | 680.0 |
+| 3 | 13.6 | 129.2 | 304.1 |
+
+Run 3 per scenario p50 matches 5a (browse 8.7, table detail 8.5, deep page 18.8 ms); the tails are background load, not
+the change. Measured directly in `datahub_bench` (`REFRESH MATERIALIZED VIEW CONCURRENTLY catalog_search`): 2.6–3.1 s
+with no pending jobs and 2.3–3.1 s with 2,000 pending jobs — the same as before 5c (2.5–2.9 s). The full
+reconciliation summary over 48,000 columns goes from ~0.1 s to ~0.6 s with 2,000 pending jobs (used by the CLI only).
+A re-run on an idle machine is still to do before quoting new p95 figures.
+
+### Result: with sign-in (Phase 5a, migration 009) — NFR1 met
 
 Since Phase 5a every request is authenticated: the bench signs in once as `bench.reader` (a Business User created by
 the seed script) and each request carries the session cookie, so the measured time includes the session lookup

@@ -7,7 +7,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-SYNC_STATUSES = ("IN_SYNC", "NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED", "ORPHANED")
+SYNC_STATUSES = ("IN_SYNC", "PENDING_PUBLISH", "NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED", "ORPHANED")
 _VIEWS = {"TABLE": "catalog_table_entries", "COLUMN": "catalog_column_entries"}   # fixed names, never user input
 
 

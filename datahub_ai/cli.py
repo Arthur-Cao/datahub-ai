@@ -2,7 +2,9 @@
 
 Usage (from the repository root):
     python -m datahub_ai validate <file.xlsx> [--json]
-    python -m datahub_ai publish  <file.xlsx> [--apply] [--json]
+    python -m datahub_ai publish  <file.xlsx> [--json]                   (preview only)
+    python -m datahub_ai publish-approved [--limit N] [--no-sync] [--json]
+    python -m datahub_ai publish-jobs enqueue-unsynced [--json]
     python -m datahub_ai db migrate
     python -m datahub_ai db create-api-role
     python -m datahub_ai definitions import <file.xlsx> [--json]
@@ -12,10 +14,11 @@ Usage (from the repository root):
     python -m datahub_ai users set-password <username> [--password-stdin]
     python -m datahub_ai change-requests load-sample <approval_requests.csv> [--json]
 
-`publish` is a dry run unless --apply is given. Only the [Simulated] mock provider exists:
---apply writes to the local mock Unity Catalog and stands in for an approved change request
-until the approval workflow is built (Phase 5). `definitions import` is the Phase 3 bootstrap
-path into the governed definitions; from Phase 5 the same write path sits behind approval.
+`publish` only previews what a data dictionary would change (dry run). Unity Catalog comments are
+written only by `publish-approved`, from approved governed definitions (ADR-030); only the
+[Simulated] mock provider exists. `definitions import` is the bootstrap path into the governed
+definitions; afterwards definitions change through approved change requests (ADR-029), and
+`publish-jobs enqueue-unsynced` queues the definitions that were never published.
 Database settings come from the environment or the git-ignored .env file. `users load` gives new
 users the password in DEMO_USER_PASSWORD (from .env); passwords are never printed.
 
@@ -43,7 +46,7 @@ from datahub_ai.db import (READONLY_GROUP, WORKFLOW_GROUP, DbConfigError, DbSett
 from datahub_ai.definitions import import_definitions, record_rejected_import
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
-from datahub_ai.publishing import Publisher, PublishReport, append_run_log
+from datahub_ai.publishing import Publisher, PublishReport, append_run_log, enqueue_unsynced, run_publish_jobs
 from datahub_ai.sync import SYNC_STATUSES, Syncer, SyncMode, entries_with_status, status_summary
 from datahub_ai.workflow import load_sample_requests
 
@@ -113,6 +116,10 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_publish(args: argparse.Namespace) -> int:
+    if args.apply:
+        raise ConfigError("`publish --apply` was retired in Phase 5c: Unity Catalog comments are published only from "
+                          "approved definitions. Propose the change in the UI (or `definitions import` to bootstrap), "
+                          "then run `publish-approved`.")
     provider = make_provider(args.mock_snapshot)
     result = validate_dictionary(args.file, provider)
     if not result.is_valid:
@@ -124,17 +131,50 @@ def cmd_publish(args: argparse.Namespace) -> int:
             print("Nothing published: fix the validation errors first.")
         return 1
 
-    report = Publisher(provider).publish(result.changes, dry_run=not args.apply)
+    report = Publisher(provider).publish(result.changes, dry_run=True)
     append_run_log(args.run_log, report)
     if args.json:
         print(json.dumps({"validation": _validation_dict(args.file, result), "publish": report.to_dict()},
                          ensure_ascii=False, indent=2))
     else:
         _print_validation(args.file, result)
-        _print_report(report, show_sql=not args.apply)
-        if args.apply:
-            print("Note: --apply bypasses the approval workflow (planned, Phase 5); mock provider only.")
+        _print_report(report, show_sql=True)
     return 0 if report.ok else 1
+
+
+def cmd_publish_approved(args: argparse.Namespace) -> int:
+    provider = make_provider(args.mock_snapshot)
+    settings = _db_settings()
+    with connect(settings) as conn:
+        report = run_publish_jobs(conn, provider, limit=args.limit)
+    sync = None
+    # Bring the uc_* tables (and the search view) up to date, so reconciliation shows IN_SYNC straight away.
+    if report.results and not args.no_sync:
+        sync = Syncer(provider, lambda: connect(settings), provider_name="mock").run(SyncMode.INCREMENTAL)
+    if args.json:
+        print(json.dumps({"publish": report.to_dict(), "sync": sync.to_dict() if sync else None},
+                         ensure_ascii=False, indent=2))
+    else:
+        print(f"Publish approved definitions to the [Simulated] mock Unity Catalog: {len(report.results)} job(s)")
+        for r in report.results:
+            print(f"  {r.outcome.value:<18} {r.object_type:<7} {r.full_name} (v{r.definition_version})"
+                  + (f"  ({r.error})" if r.error else ""))
+        print(f"  Summary: {report.counts or 'nothing to publish'}")
+        if sync:
+            print(f"  Incremental sync run {sync.run_id}: {sync.status}")
+    return 0 if report.ok and (sync is None or sync.ok) else 1
+
+
+def cmd_publish_jobs_enqueue(args: argparse.Namespace) -> int:
+    with connect(_db_settings()) as conn:
+        created = enqueue_unsynced(conn)
+    if args.json:
+        print(json.dumps({"enqueued": [{"object_type": t, "object": n} for t, n in created]}, indent=2))
+    else:
+        tables = sum(1 for t, _ in created if t == "TABLE")
+        print(f"Queued {len(created)} publish job(s): {tables} table(s), {len(created) - tables} column(s). "
+              "Run `publish-approved` to publish them.")
+    return 0
 
 
 def _db_settings() -> DbSettings:
@@ -254,7 +294,8 @@ def cmd_definitions_import(args: argparse.Namespace) -> int:
             if i.action != "UNCHANGED":
                 print(f"  {i.action:<10} v{i.version:<3} {i.object_type:<7} {i.full_name}")
         print(f"  Summary: {report.counts}")
-        print("Note: BASELINE_IMPORT bypasses the approval workflow (planned, Phase 5).")
+        print("Note: BASELINE_IMPORT is the bootstrap path and bypasses approval; "
+              "run `publish-jobs enqueue-unsynced` to publish it.")
     return 0
 
 
@@ -277,8 +318,7 @@ def cmd_sync(args: argparse.Namespace) -> int:
 
 
 def cmd_reconcile(args: argparse.Namespace) -> int:
-    show = tuple(s.upper() for s in args.show) if args.show else ("NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED",
-                                                                   "ORPHANED")
+    show = tuple(s.upper() for s in args.show) if args.show else tuple(s for s in SYNC_STATUSES if s != "IN_SYNC")
     bad = set(show) - set(SYNC_STATUSES)
     if bad:
         raise ConfigError(f"unknown status {', '.join(sorted(bad))}; choose from {', '.join(SYNC_STATUSES)}")
@@ -288,9 +328,9 @@ def cmd_reconcile(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps({"summary": summary, "entries": entries}, ensure_ascii=False, indent=2))
         return 0
-    print(f"{'':<8}" + "".join(f"{s:>15}" for s in SYNC_STATUSES))
+    print(f"{'':<8}" + "".join(f"{s:>16}" for s in SYNC_STATUSES))
     for object_type, counts in summary.items():
-        print(f"{object_type:<8}" + "".join(f"{counts[s]:>15}" for s in SYNC_STATUSES))
+        print(f"{object_type:<8}" + "".join(f"{counts[s]:>16}" for s in SYNC_STATUSES))
     if entries:
         print(f"\nEntries with status {', '.join(show)} (up to {args.limit} per object type):")
         for e in entries:
@@ -311,12 +351,24 @@ def build_parser() -> argparse.ArgumentParser:
     v.add_argument("--json", action="store_true", help="machine-readable output")
     v.set_defaults(func=cmd_validate)
 
-    p = sub.add_parser("publish", help="publish MODIFIED definitions (dry run unless --apply)")
+    p = sub.add_parser("publish", help="preview the UC comments a data dictionary would change (dry run)")
     p.add_argument("file", type=Path)
-    p.add_argument("--apply", action="store_true", help="write to the mock Unity Catalog")
+    p.add_argument("--apply", action="store_true", help=argparse.SUPPRESS)   # retired in Phase 5c: explains why
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--run-log", type=Path, default=DEFAULT_RUN_LOG, help="JSON-lines run log")
     p.set_defaults(func=cmd_publish)
+
+    pa = sub.add_parser("publish-approved", help="publish approved definitions (pending publish jobs) to UC")
+    pa.add_argument("--limit", type=int, default=1000, help="max jobs processed in this run")
+    pa.add_argument("--no-sync", action="store_true", help="skip the incremental sync after publishing")
+    pa.add_argument("--json", action="store_true", help="machine-readable output")
+    pa.set_defaults(func=cmd_publish_approved)
+
+    pj = sub.add_parser("publish-jobs", help="publish job queue").add_subparsers(dest="publish_jobs_command",
+                                                                                 required=True)
+    pe = pj.add_parser("enqueue-unsynced", help="queue jobs for definitions not yet in UC (NOT_PUBLISHED, DRIFTED)")
+    pe.add_argument("--json", action="store_true", help="machine-readable output")
+    pe.set_defaults(func=cmd_publish_jobs_enqueue)
 
     db = sub.add_parser("db", help="PostgreSQL schema management").add_subparsers(dest="db_command", required=True)
     db.add_parser("migrate", help="apply pending migrations from db/migrations").set_defaults(func=cmd_db_migrate)

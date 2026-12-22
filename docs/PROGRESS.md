@@ -4,17 +4,41 @@ _Last updated: 2026-12-22_
 
 ## Current phase
 
-**Phase 5 — Governance workflow.** Split agreed with the developer: **5a** sign-in + roles (committed `ee6e20a`),
-**5b** change requests + approval + audit (implemented, awaiting review and commit), **5c** publishing approved
-definitions (Python batch job, next). Acceptance criteria met by 5b and tested: unauthorised approval impossible
+**Phase 5 — Governance workflow: all three steps implemented; 5c awaiting review and commit.** **5a** sign-in + roles
+(committed `ee6e20a`), **5b** change requests + approval + audit (committed `dfb9d45`), **5c** publishing approved
+definitions through a job queue (implemented). Acceptance criteria, all tested: unauthorised approval impossible
 (Business User, Data Engineer, Administrator and the requester all refused, also by a database CHECK); concurrent
 approvals safe (two reviewers at the same moment → exactly one 200 and one 409, definition version +1 once); full
 audit trail (every create/submit/withdraw/approve/reject audited with actor, approvals with before/after values;
-history and audit append-only). 5c extends the trail to publishing.
+history and audit append-only), extended by 5c to publishing (every publish outcome and retry audited, the replaced UC
+comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 5b (2026-12-22, not yet committed)
+### Phase 5c (2026-12-22, not yet committed)
+- **[Implemented]** Migration `011_publish_jobs`: `metadata_publish_jobs` (one pending job per object, backoff
+  columns, replaced comment), reconciliation status `PENDING_PUBLISH` (views replaced in place), narrow API grants (ADR-030).
+- **[Implemented]** Transactional outbox: the approval inserts the publish job in the same transaction and supersedes an
+  older pending job for the object.
+- **[Implemented]** on the **[Simulated]** provider: `python -m datahub_ai publish-approved` — `FOR UPDATE SKIP LOCKED`,
+  one transaction per job, `SUPERSEDED` / `SKIPPED_UNCHANGED` / `PUBLISHED`, exponential backoff, `FAILED` after 5
+  attempts, change request → `PUBLISHED` / `PUBLISH_FAILED`, audit, then an incremental sync.
+  `publish-jobs enqueue-unsynced` queues definitions never published (bootstrap import).
+- **[Implemented]** API `GET /api/publish-jobs` (DGO/Admin), `POST /api/publish-jobs/:id/retry` (`publish:retry`);
+  request detail includes its publish job. UI: publish status panel on the request, Publishing page with status filter
+  and Retry, `Pending publish` badge and overview card.
+- Retired `publish --apply` (exit 2 with an explanation); `publish <file>` stays as a dry-run preview.
+- Local database: migrated to 011; the 5b smoke-test change and a new approved change published to the mock UC;
+  reconciliation 16/16 tables and 233/233 columns `IN_SYNC`.
+- Tests (run 2026-12-22, sequentially): Python **280 passed** (7 new job tests incl. 3 concurrent workers over 30 jobs
+  → each published exactly once, SKIP LOCKED with a claimed row, backoff then FAILED, superseded/unchanged, request
+  status; CLI end-to-end updated); API **141 passed** (7 new: outbox + supersede, rolled-back approval leaves no job, list
+  and retry permissions, retry re-opens the request, grants); web **35 passed** (4 new/changed); `tsc --noEmit` clean.
+- Measured on datahub_bench (50k objects): search view refresh 2.3–3.1 s with 0 or 2,000 pending jobs (unchanged);
+  HTTP bench p50 equal to 5a (e.g. table detail 8.5 ms), p95 129–200 ms across three runs on a loaded laptop
+  (5a: 64 ms) — still under the 300 ms target; the search path itself did not change.
+
+### Phase 5b (committed `dfb9d45`, 2026-12-22)
 - **[Implemented]** Migration `010_workflow`: `change_requests` (base/current/proposed values, optimistic `version`,
   CHECKs for no self-review and consistent states, one pending request per object), immutable `approval_history`,
   `last_change_request_id` on definitions, `refresh_catalog_search()` SECURITY DEFINER function, narrow grants
@@ -171,14 +195,16 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 ## Known issues / limitations
 
 - Publishing works only against the **[Simulated]** mock provider; there is no Databricks provider yet.
-- `publish --apply` has no approval gate yet (Phase 5); it is a development shortcut on the mock.
 - Complex Databricks types (ARRAY, MAP, STRUCT, INTERVAL) are reported as INVALID_DATA_TYPE (not used by the catalog).
 - Only business definitions are published to Unity Catalog; business name, domain, owner and sensitivity are
   stored as governed definitions in PostgreSQL.
-- `definitions import` writes governed definitions without approval (bootstrap until Phase 5); there is no user
-  identity on definitions yet (`updated_by` comes with authentication in Phase 5).
-- Reconciliation cannot yet tell a direct UC edit from a newer, unpublished definition: both are `DRIFTED` (ADR-018).
-- `publish` still reads the Excel file, not the stored definitions; Phase 5 makes it publish approved requests.
+- `definitions import` writes governed definitions without approval (bootstrap path); definitions record the
+  approving change request (`last_change_request_id`), not a user column.
+- Publishing is asynchronous and run by hand (`publish-approved`); there is no scheduler yet, so approvals stay
+  `PENDING_PUBLISH` until the next run. Only business definitions become UC comments.
+- A direct UC edit is overwritten by the next publish of that object (DataHub is the master); until then it shows
+  `DRIFTED`. The replaced text is kept in `metadata_publish_jobs.previous_comment`.
+- The reconciliation summary gets slower with many pending jobs (~0.6 s for 48,000 columns with 2,000 jobs, CLI only).
 - The mass-deletion guard covers tables only, not columns within surviving tables.
 - Incremental sync still lists every table through the mock provider (needed to detect deletions); a Databricks
   provider should list names + `last_altered` cheaply and fetch columns only for candidates (ADR-020).
@@ -187,8 +213,7 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
   only), so many usernames can be tried slowly from one address. Account lockout can be abused to lock out a known user
   for 15 minutes (accepted trade-off for a local demo).
 - Users are managed only through the CLI (no admin UI); one role per user; explicit per-user grants are planned.
-- Approved definitions are not yet published to Unity Catalog from the workflow (5c); until then they show as
-  `DRIFTED`/`NOT_PUBLISHED`. Excel upload into change requests is planned (proposals are made in the UI).
+- Excel upload into change requests is planned (proposals are made in the UI).
 - After an approval, search and table detail show the change only when the background view refresh has finished
   (instant on the demo data, ~3 s at 50,000 objects); a full refresh per approval will not scale to very large catalogs.
 - Table sensitivity is not recomputed when a column's sensitivity changes (ADR-008 is applied at import time only).
@@ -207,7 +232,8 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - sqlglot cannot parse `CREATE CATALOG`; that statement is checked textually.
 - If Free Edition does not allow `CREATE CATALOG`, the fallback catalog name differs from `ecommerce_dev`, which the
   synthetic datasets reference; a mapping would be needed in Phase 2.
-- The mock provider is not safe for concurrent writers (single-user development simulation).
+- The mock provider is not safe for concurrent writers (single-user development simulation): run one
+  `publish-approved` at a time against it; the concurrent-worker test uses a serialised wrapper.
 - Mock UC starts with baseline comments; a real workspace starts without comments (ADR-012).
 - Python 3.14 compatibility of sentence-transformers (Phase 8) and PySpark (only if a phase needs it) is not yet
   verified (ADR-010).
@@ -216,7 +242,6 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Developer review, demo and commit of Phase 5b.
-2. Phase 5c — `publish-approved` batch job (`FOR UPDATE SKIP LOCKED`, `metadata_publish_jobs`, retry), retire
-   `publish --apply` from Excel; then the Phase 5 completion report.
+1. Developer review, demo and commit of Phase 5c; Phase 5 completion report.
+2. Phase 6 — user behaviour tracking (after approval).
 3. Optional, any time: run capability checks C1–C10 and record the results.

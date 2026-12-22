@@ -32,7 +32,7 @@ def test_end_to_end_governed_flow(capsys, test_db_env, baseline_snapshot):
     snap = ("--mock-snapshot", str(baseline_snapshot))
 
     code, out, _ = run(capsys, "db", "migrate")
-    assert code == 0 and "Applied 10 migration(s)" in out and test_db_env.password not in out
+    assert code == 0 and "Applied 11 migration(s)" in out and test_db_env.password not in out
     assert run(capsys, "db", "migrate")[1].strip().endswith("is up to date.")
 
     code, out, _ = run(capsys, *snap, "sync", "--mode", "full", "--json")
@@ -48,17 +48,26 @@ def test_end_to_end_governed_flow(capsys, test_db_env, baseline_snapshot):
     code, out, _ = run(capsys, *snap, "reconcile")
     assert code == 0
     table_line = next(line for line in out.splitlines() if line.startswith("TABLE"))
-    assert table_line.split()[1:] == ["16", "0", "0", "0", "0"]
+    assert table_line.split()[1:] == ["16", "0", "0", "0", "0", "0"]
 
-    # Publish changed definitions to the [Simulated] UC, then an incremental sync sees exactly that table.
-    run(capsys, *snap, "publish", "--apply", "--run-log", str(baseline_snapshot.parent / "runs.jsonl"),
-        str(CASES / "valid_modified_comments.xlsx"))
+    # New definitions (bootstrap import) differ from UC until they are published through the job queue.
     run(capsys, *snap, "definitions", "import", str(CASES / "valid_modified_comments.xlsx"))
-    code, out, _ = run(capsys, *snap, "sync", "--json")
+    code, out, _ = run(capsys, *snap, "reconcile", "--json")
+    assert {e["sync_status"] for e in json.loads(out)["entries"]} == {"DRIFTED"}
+    code, out, _ = run(capsys, *snap, "publish-jobs", "enqueue-unsynced", "--json")
+    assert code == 0 and len(json.loads(out)["enqueued"]) == 4
+    code, out, _ = run(capsys, *snap, "reconcile", "--json")
+    assert {e["sync_status"] for e in json.loads(out)["entries"]} == {"PENDING_PUBLISH"}
+
+    # Publishing writes the [Simulated] UC, then an incremental sync sees exactly that table.
+    code, out, _ = run(capsys, *snap, "publish-approved", "--json")
     report = json.loads(out)
-    assert report["mode"] == "INCREMENTAL" and report["counts"]["tables_updated"] == 1
+    assert code == 0 and report["publish"]["counts"] == {"PUBLISHED": 4}
+    assert report["sync"]["mode"] == "INCREMENTAL" and report["sync"]["counts"]["tables_updated"] == 1
     code, out, _ = run(capsys, *snap, "reconcile", "--json")
     assert json.loads(out)["entries"] == []
+    code, out, _ = run(capsys, *snap, "publish-approved", "--json")      # nothing left: no sync either
+    assert code == 0 and json.loads(out) == {"publish": {"ok": True, "counts": {}, "jobs": []}, "sync": None}
 
 
 @pytest.mark.integration

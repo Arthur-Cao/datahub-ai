@@ -1,6 +1,6 @@
 import type {
-  ChangeRequest, CurrentUser, ObjectType, Overview, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun,
-  TableDetail,
+  ChangeRequest, CurrentUser, ObjectType, Overview, PublishJobList, PublishJobStatus, RequestList, RequestStatus,
+  SearchParams, SearchResult, SyncRun, TableDetail,
 } from "./types";
 
 export class ApiError extends Error {
@@ -59,4 +59,8 @@ export const api = {
   requestAction: (id: number, action: "submit" | "withdraw" | "approve" | "reject",
                   body: { version: number; comment?: string }) =>
     request<ChangeRequest>("POST", `/api/change-requests/${id}/${action}`, { body }),
+
+  publishJobs: (p: { status?: PublishJobStatus; page?: number }) => get<PublishJobList>("/api/publish-jobs", { ...p }),
+  retryPublishJob: (id: number) =>
+    request<{ jobId: number; status: string }>("POST", `/api/publish-jobs/${id}/retry`, { body: {} }),
 };

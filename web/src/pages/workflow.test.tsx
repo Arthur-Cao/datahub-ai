@@ -16,7 +16,7 @@ const pending: ChangeRequest = {
   proposedValues: { businessName: "Order ID", businessDefinition: "Unique identifier of a customer order.", sensitivity: "INTERNAL" },
   definitionRestricted: false, justification: "Clearer wording.", requester: "jill.rhodes", requesterId: "U003",
   reviewer: null, reviewComment: null, externalRef: null, createdAt: "2026-12-22T09:00:00Z",
-  submittedAt: "2026-12-22T09:05:00Z", reviewedAt: null, allowedActions: ["approve", "reject"],
+  submittedAt: "2026-12-22T09:05:00Z", reviewedAt: null, allowedActions: ["approve", "reject"], publishJob: null,
   history: [{ fromStatus: null, toStatus: "DRAFT", actor: "jill.rhodes", comment: null, occurredAt: "2026-12-22T09:00:00Z" },
             { fromStatus: "DRAFT", toStatus: "PENDING_APPROVAL", actor: "jill.rhodes", comment: null, occurredAt: "2026-12-22T09:05:00Z" }],
 };
@@ -73,7 +73,9 @@ describe("proposing a change", () => {
 describe("reviewing a request", () => {
   it("highlights what changes and approves with the version the reviewer saw", async () => {
     const fetchMock = mockApi({
-      "/api/change-requests/7/approve": () => ({ body: { ...pending, status: "APPROVED", version: 3, reviewer: "linda.wolfe", allowedActions: [] } }),
+      "/api/change-requests/7/approve": () => ({ body: { ...pending, status: "APPROVED", version: 3, reviewer: "linda.wolfe", allowedActions: [],
+        publishJob: { jobId: 12, status: "PENDING", definitionVersion: 2, attempts: 0, lastError: null,
+                      createdAt: "2026-12-22T09:10:00Z", finishedAt: null } } }),
       "/api/change-requests/7": () => ({ body: pending }),
     }, { user: reviewer });
     renderApp("/requests/7");
@@ -87,6 +89,7 @@ describe("reviewing a request", () => {
     const [, init] = callsTo(fetchMock, "/api/change-requests/7/approve")[0]!;
     expect(JSON.parse(String(init?.body))).toEqual({ version: 2 });
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Publishing" })).toHaveTextContent("Publish job #12 (definition v2) — Queued");
   });
 
   it("requires a comment to reject", async () => {

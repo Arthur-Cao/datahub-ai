@@ -115,6 +115,9 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Alternatives:** blind overwrite (loses concurrent edits); all-or-nothing (impossible without UC transactions).
 - **Consequences:** safe re-runs and concurrent-edit protection (optimistic concurrency). Until Phase 5,
   `publish --apply` is a development shortcut on the mock provider that stands in for an approved request.
+- **Update (Phase 5c):** `publish --apply` is retired; `publish <file>` is a preview only. Approved governed
+  definitions are published by the job queue (ADR-030), which keeps the idempotent re-check and the retry but
+  overwrites a differing UC comment (DataHub is the master, ADR-018) instead of reporting a conflict.
 
 ## ADR-016 Column comments via `ALTER TABLE … ALTER COLUMN … COMMENT` — Accepted (Phase 2)
 - **Decision:** table comments use `COMMENT ON TABLE … IS …`; column comments use
@@ -147,6 +150,8 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   whether a difference comes from a UC edit or from a newer, not yet published definition — both show as `DRIFTED`.
   Phase 5 publish jobs record what was published and split the two. `definitions import` is a bootstrap path without
   approval until Phase 5.
+- **Update (Phase 5c):** a definition with a pending publish job shows `PENDING_PUBLISH`, so `DRIFTED` now means a
+  difference with nothing queued (in practice a direct edit in UC, or a bootstrap import not yet queued).
 
 ## ADR-019 Plain SQL migrations with a small Python runner — Accepted (Phase 3)
 - **Decision:** `db/migrations/NNN_name.sql`, applied in order by `datahub_ai/db/migrate.py`, recorded in
@@ -286,7 +291,7 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 ## ADR-029 Change-request workflow: state machine, locks and versions — Accepted (Phase 5b)
 - **Decision:** one request proposes the complete governed values of ONE table or column (`change_requests`,
   migration 010). States: `DRAFT → PENDING_APPROVAL → APPROVED | REJECTED`, `DRAFT | PENDING_APPROVAL → WITHDRAWN`
-  (requests are never deleted), then `PUBLISHING → PUBLISHED | PUBLISH_FAILED` (5c). The rules are a pure function
+  (requests are never deleted), then `PUBLISHED | PUBLISH_FAILED` (5c, ADR-030; `PUBLISHING` stays unused). The rules are a pure function
   (`api/src/workflow/stateMachine.ts`): permission errors (403) before state errors (409); users who may not see a
   request get 404 for every action on it.
 - **Concurrency, in layers:**
@@ -310,3 +315,33 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Consequences:** `definitions import` (bootstrap) still writes without approval and makes pending requests stale,
   which the workflow then reports. If the API stops between commit and refresh, the view is updated by the next
   approval, sync or import.
+
+## ADR-030 Publishing approved definitions: transactional outbox + `SKIP LOCKED` job queue — Accepted (Phase 5c)
+- **Decision:** `metadata_publish_jobs` (migration 011) is the queue between approval and Unity Catalog.
+  1. **Outbox:** the API inserts the job in the *same transaction* as the approval, so every approved definition has a
+     job and a rolled-back approval leaves none. A newer approval supersedes an older pending job for the same object
+     (partial unique index: one `PENDING` job per object).
+  2. **Worker:** the Python batch job `publish-approved` claims one due job per transaction with
+     `SELECT … FOR UPDATE SKIP LOCKED` (concurrent workers never take the same job and never wait for each other),
+     re-reads the definition (newer version → `SUPERSEDED`), re-reads the UC comment (equal → `SKIPPED_UNCHANGED`),
+     otherwise writes it (`PUBLISHED`, replaced text kept in `previous_comment`). Then one incremental sync.
+  3. **Retries:** a transient error keeps the job `PENDING` with `next_attempt_at = now() + 30 s × 2^(attempt-1)`; no
+     sleeping while a row lock is held. After 5 attempts, or on a permanent error, `FAILED`; a DGO or Administrator can
+     re-queue it (`POST /api/publish-jobs/:id/retry`, `publish:retry`).
+  4. **Overwrite, not conflict:** DataHub masters definitions (ADR-018), so a differing UC comment is replaced and the
+     old text is kept for audit. The Phase 2 file publisher's `CONFLICT` check made sense when a file was the source.
+  5. Each outcome is audited (`PUBLISH_*`, no definition text); the change request moves to `PUBLISHED` or
+     `PUBLISH_FAILED` with a history row by the batch job (actor NULL). `PENDING_PUBLISH` joins the reconciliation statuses.
+  6. `publish --apply` (file → UC without approval) is retired; `publish-jobs enqueue-unsynced` queues definitions that
+     were never published (bootstrap import, direct UC edits).
+- **"In progress" is a row lock, not a status:** a job being published is `PENDING` and locked. If the worker dies, the
+  transaction rolls back and the job is simply due again; if it died after writing UC, the re-run finds the comment
+  equal and records `SKIPPED_UNCHANGED`. (`PUBLISHING` would need a timeout to recover from crashes.)
+- **Alternatives:** API calls UC directly after approval (couples a user request to a slow external system; lost on a
+  crash between commit and call); a message broker (another service, ADR-003); a trigger on definitions (cannot call
+  UC, and hides the write path); one long transaction for the whole batch (locks every job for minutes).
+- **Measured:** the view change does not slow the search view refresh (2.3–3.1 s at 50k objects with 0 or 2,000 pending
+  jobs); the reconciliation summary over all 48,000 columns takes ~0.1 s, or ~0.6 s with 2,000 pending jobs (CLI only).
+- **Consequences:** publishing is asynchronous: an approval shows `PENDING_PUBLISH` until the batch job runs (manually
+  or on a schedule; no scheduler yet). The file-based mock provider is single-writer, so concurrent workers are tested
+  with a serialised wrapper; `SKIP LOCKED` matters for the real provider.

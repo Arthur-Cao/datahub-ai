@@ -60,8 +60,8 @@ export function mockApi(handlers: Record<string, Handler>, { user = businessUser
 
 export const overviewFixture: Overview = {
   counts: {
-    TABLE: { IN_SYNC: 15, NOT_PUBLISHED: 0, DRIFTED: 1, UNDOCUMENTED: 0, ORPHANED: 0 },
-    COLUMN: { IN_SYNC: 230, NOT_PUBLISHED: 0, DRIFTED: 3, UNDOCUMENTED: 0, ORPHANED: 0 },
+    TABLE: { IN_SYNC: 15, PENDING_PUBLISH: 0, NOT_PUBLISHED: 0, DRIFTED: 1, UNDOCUMENTED: 0, ORPHANED: 0 },
+    COLUMN: { IN_SYNC: 230, PENDING_PUBLISH: 0, NOT_PUBLISHED: 0, DRIFTED: 3, UNDOCUMENTED: 0, ORPHANED: 0 },
   },
   facets: {
     domains: ["Customer", "Sales"],

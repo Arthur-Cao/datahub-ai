@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { api } from "../api/client";
-import { ME_KEY, ROLE_LABELS, useMe } from "../auth";
+import { ME_KEY, ROLE_LABELS, useCan, useMe } from "../auth";
 
 const link = ({ isActive }: { isActive: boolean }) =>
   `rounded-md px-3 py-2 text-sm font-medium ${isActive ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-200"}`;
@@ -35,6 +35,7 @@ function UserMenu() {
 
 export function Layout() {
   const { data: user } = useMe();
+  const canSeePublishing = useCan("audit:read");
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b border-slate-200 bg-white">
@@ -47,6 +48,7 @@ export function Layout() {
               <NavLink to="/" end className={link}>Catalog</NavLink>
               <NavLink to="/overview" className={link}>Overview</NavLink>
               <NavLink to="/requests" className={link}>Requests</NavLink>
+              {canSeePublishing && <NavLink to="/publishing" className={link}>Publishing</NavLink>}
             </nav>
           </div>
           <UserMenu />
