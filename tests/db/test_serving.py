@@ -7,7 +7,7 @@ from pathlib import Path
 import psycopg
 import pytest
 
-from datahub_ai.db import READONLY_GROUP, DbSettings, connect, ensure_api_role
+from datahub_ai.db import READONLY_GROUP, WORKFLOW_GROUP, DbSettings, connect, ensure_api_role
 from datahub_ai.definitions import import_definitions
 from datahub_ai.ingestion import validate_dictionary
 from datahub_ai.sync import Syncer, SyncMode
@@ -59,7 +59,8 @@ def test_api_role_is_idempotent_and_not_privileged(db, pg_settings, api_role):
     flags = db.execute("SELECT rolsuper, rolcreatedb, rolcreaterole, rolcanlogin FROM pg_roles WHERE rolname = %s",
                        (API_USER,)).fetchone()
     assert flags == (False, False, False, True)
-    assert db.execute("SELECT pg_has_role(%s, %s, 'MEMBER')", (API_USER, READONLY_GROUP)).fetchone()[0]
+    for group in (READONLY_GROUP, WORKFLOW_GROUP):
+        assert db.execute("SELECT pg_has_role(%s, %s, 'MEMBER')", (API_USER, group)).fetchone()[0]
 
 
 def test_api_role_can_read_serving_objects_only(api_role):
@@ -67,7 +68,9 @@ def test_api_role_can_read_serving_objects_only(api_role):
         for view in ("catalog_search", "catalog_table_entries", "catalog_column_entries", "metadata_sync_runs"):
             conn.execute(f"SELECT count(*) FROM {view}").fetchone()
         for statement in ("SELECT * FROM table_definitions", "SELECT * FROM uc_tables",
-                          "DELETE FROM metadata_sync_runs", "CREATE TABLE hack (id int)"):
+                          "DELETE FROM metadata_sync_runs", "CREATE TABLE hack (id int)",
+                          "SELECT email FROM users", "UPDATE users SET role = 'ADMINISTRATOR'",
+                          "DELETE FROM user_sessions", "SELECT * FROM audit_logs"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
 
@@ -75,6 +78,7 @@ def test_api_role_can_read_serving_objects_only(api_role):
 @pytest.mark.parametrize("user, password, message", [
     ("Bad-Name", API_PASSWORD, "invalid role name"),
     ("datahub_readonly", API_PASSWORD, "must differ"),
+    ("datahub_workflow", API_PASSWORD, "must differ"),
     (API_USER, "short", "at least 16"),
 ])
 def test_api_role_input_is_validated(db, pg_settings, user, password, message):

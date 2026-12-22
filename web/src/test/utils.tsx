@@ -1,13 +1,19 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { vi } from "vitest";
 import { App } from "../App";
-import type { Overview, SearchItem, SearchResult, TableDetail } from "../api/types";
+import type { CurrentUser, Overview, SearchItem, SearchResult, TableDetail } from "../api/types";
+import { createQueryClient } from "../queryClient";
+
+export const businessUser: CurrentUser = {
+  userId: "U003", username: "jill.rhodes", department: "Supply Chain", role: "BUSINESS_USER",
+  canSeeRestricted: false, permissions: ["change-request:create"],
+};
 
 /** Render the whole app at `url`, with a fresh query cache and no retries. Exposes the current location. */
 export function renderApp(url: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = createQueryClient({ retries: 0 });
   const location = { current: url };
   function LocationProbe() {
     const l = useLocation();
@@ -25,14 +31,25 @@ export function renderApp(url: string) {
   return { ...result, location };
 }
 
-type Handler = (url: URL) => { status?: number; body: unknown };
+type Handler = (url: URL, init?: RequestInit) => { status?: number; body?: unknown };
 
-/** Replace `fetch` with a router over request paths; returns the mock to inspect calls. */
-export function mockApi(handlers: Record<string, Handler>) {
-  const mock = vi.fn(async (input: RequestInfo | URL) => {
+const unauthenticated = { status: 401, body: { error: { code: "UNAUTHENTICATED", message: "sign in required" } } };
+
+/**
+ * Replace `fetch` with a router over request paths; returns the mock to inspect calls.
+ * Unless a handler for /api/auth/me is given, the user is signed in as `user` (null = signed out).
+ */
+export function mockApi(handlers: Record<string, Handler>, { user = businessUser }: { user?: CurrentUser | null } = {}) {
+  const all: Record<string, Handler> = {
+    "/api/auth/me": () => (user ? { body: { user } } : unauthenticated),
+    ...handlers,
+  };
+  const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    const entry = Object.entries(handlers).find(([prefix]) => url.pathname.startsWith(prefix));
-    const { status = 200, body } = entry ? entry[1](url) : { status: 404, body: { error: { code: "NOT_FOUND", message: "unknown" } } };
+    const entry = Object.entries(all).reverse().find(([prefix]) => url.pathname.startsWith(prefix));
+    const { status = 200, body } = entry ? entry[1](url, init)
+      : { status: 404, body: { error: { code: "NOT_FOUND", message: "unknown" } } };
+    if (status === 204) return new Response(null, { status });
     return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   });
   vi.stubGlobal("fetch", mock);

@@ -61,6 +61,18 @@ export interface SyncRun {
   message: string | null;
 }
 
+export type Role = "BUSINESS_USER" | "DATA_ENGINEER" | "DATA_GOVERNANCE_OFFICER" | "ADMINISTRATOR";
+
+/** The signed-in user (mirrors api/src/auth/routes.ts `publicUser`). */
+export interface CurrentUser {
+  userId: string;
+  username: string;
+  department: string;
+  role: Role;
+  canSeeRestricted: boolean;
+  permissions: string[];
+}
+
 export interface Overview {
   counts: Record<ObjectType, Record<SyncStatus, number>>;
   facets: { domains: string[]; schemas: Array<{ catalogName: string; schemaName: string }>; sensitivities: Sensitivity[] };

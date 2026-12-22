@@ -67,8 +67,12 @@ explain it in technical interviews.
   (PostgreSQL) → publish comments to UC; UC structure → sync pipeline → PostgreSQL `uc_*` tables →
   reconciliation views (`IN_SYNC`/`NOT_PUBLISHED`/`DRIFTED`/`UNDOCUMENTED`/`ORPHANED`) → Node.js REST API → React.
 - Schema changes only via new files in `db/migrations/NNN_name.sql`; never edit an applied migration.
-- The API is read-only in Phase 4 and connects as the `datahub_readonly` member role; every catalog query takes a
-  server-side `Viewer` and applies the RESTRICTED-column rule in SQL (ADR-024). Never derive the viewer from client input.
+- The API connects as a member of `datahub_readonly` + `datahub_workflow` (narrow, column-level writes, no DELETE).
+  Every endpoint except `/api/health` and login requires a session; the viewer comes only from the session
+  (`currentViewer(res)`) and catalog queries apply the RESTRICTED-column rule in SQL (ADR-024, ADR-026, ADR-028).
+  Never derive identity or role from client input. Users are created only by the Python CLI.
+- Passwords: scrypt via `datahub_ai/auth/passwords.py` (create) and `api/src/auth/passwords.ts` (verify) (ADR-027).
+  `--insecure-fast-hash` is for automated test setup only. Never print `DEMO_USER_PASSWORD`.
 - Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
   (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.
@@ -110,7 +114,9 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai definitions import <file.xlsx> [--json]   # bootstrap, no approval yet
 .\.venv\Scripts\python -m datahub_ai sync [--mode full|incremental] [--allow-mass-delete] [--json]
 .\.venv\Scripts\python -m datahub_ai reconcile [--show STATUS ...] [--json]
-.\.venv\Scripts\python -m datahub_ai db create-api-role      # read-only login for the API (POSTGRES_API_*)
+.\.venv\Scripts\python -m datahub_ai db create-api-role      # least-privilege login for the API (POSTGRES_API_*)
+.\.venv\Scripts\python -m datahub_ai users load sample_data/users.csv   # 50 demo users, password DEMO_USER_PASSWORD
+.\.venv\Scripts\python -m datahub_ai users set-password <username>     # prompts; clears lockout, revokes sessions
 
 # Node.js workspaces at the repo root: api/ (http://127.0.0.1:3000) and web/ (http://127.0.0.1:5173)
 npm install

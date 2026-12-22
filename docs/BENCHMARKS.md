@@ -14,7 +14,30 @@ with `enable_indexscan = off, enable_bitmapscan = off` for the session to show w
 The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
 objects (28 %) — a deliberately harsh case; real definitions are far more varied.
 
-### Result: v2 (migration 008, current) — NFR1 met
+### Result: with sign-in (Phase 5a, migration 009, current) — NFR1 met
+
+Since Phase 5a every request is authenticated: the bench signs in once as `bench.reader` (a Business User created by
+the seed script) and each request carries the session cookie, so the measured time includes the session lookup
+(one indexed query on `user_sessions` ⋈ `users`). Same machine, same data, run on 2026-12-22.
+
+| Scenario | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|
+| browse, first page | 10.1 | 19.0 | 30.2 |
+| keyword in definitions (common) | 62.2 | 99.8 | 179.4 |
+| name fragment (`refu`) | 15.1 | 21.4 | 33.1 |
+| specific name (`refund_amount`) | 11.9 | 20.2 | 54.4 |
+| no match | 7.5 | 15.5 | 26.8 |
+| filters only | 9.3 | 17.3 | 25.3 |
+| keyword + status filter | 11.5 | 25.1 | 40.7 |
+| deep page (page 200 × 50) | 18.7 | 42.8 | 53.6 |
+| table detail (24 columns) | 7.5 | 19.5 | 48.0 |
+| **all 540 requests** | **12.2** | **64.0** | **179.4** |
+
+Compared with the Phase 4a run below, p50 rose by ~4 ms and p95 by ~10 ms (session lookup plus run-to-run noise on a
+2-core laptop). With index scans disabled: p95 545.0 ms. `q=refund` executes in 8.4 ms with the trigram bitmap scans.
+Login itself is deliberately slow (scrypt, ~0.7 s measured through the dev proxy) and is not part of this benchmark.
+
+### Result: v2 (migration 008, Phase 4a) — NFR1 met
 
 | Scenario | p50 ms | p95 ms | max ms |
 |---|---:|---:|---:|

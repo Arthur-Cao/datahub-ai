@@ -1,13 +1,20 @@
 /**
- * Who is asking, as far as metadata visibility is concerned (ADR-009, ADR-024).
+ * Who is asking, and what they may do (ADR-009, ADR-024, ADR-028).
  *
- * There is no authentication until Phase 5. The viewer is therefore fixed SERVER-SIDE to the least privileged role;
- * nothing the client sends can change it. Phase 5 replaces `resolveViewer` with one that reads the authenticated
- * session -- the queries already take a `Viewer`, so they do not change.
+ * The viewer is derived from the authenticated session on the server (see auth/middleware.ts); nothing the client
+ * sends -- no header, parameter or body field -- can change it. Catalog queries take a `Viewer` and apply the
+ * RESTRICTED-column rule in SQL.
  */
-import type { Request } from "express";
+export const ROLES = ["BUSINESS_USER", "DATA_ENGINEER", "DATA_GOVERNANCE_OFFICER", "ADMINISTRATOR"] as const;
+export type Role = (typeof ROLES)[number];
 
-export type Role = "BUSINESS_USER" | "DATA_ENGINEER" | "DATA_GOVERNANCE_OFFICER" | "ADMINISTRATOR";
+/** The signed-in person, as loaded from `users` via their session. */
+export interface AuthUser {
+  userId: string;
+  username: string;
+  department: string;
+  role: Role;
+}
 
 export interface Viewer {
   role: Role;
@@ -15,13 +22,27 @@ export interface Viewer {
   canSeeRestricted: boolean;
 }
 
-const RESTRICTED_READERS: ReadonlySet<Role> = new Set(["DATA_ENGINEER", "DATA_GOVERNANCE_OFFICER", "ADMINISTRATOR"]);
+/**
+ * Role-based permissions (ADR-028). One role per user. Separation of duties: approving is reserved to Data
+ * Governance Officers -- not Administrators -- and nobody may approve their own request (enforced in Phase 5b).
+ */
+export const PERMISSIONS = {
+  "metadata:read-restricted": ["DATA_ENGINEER", "DATA_GOVERNANCE_OFFICER", "ADMINISTRATOR"],
+  "change-request:create": ["BUSINESS_USER", "DATA_ENGINEER", "DATA_GOVERNANCE_OFFICER", "ADMINISTRATOR"],
+  "change-request:review": ["DATA_GOVERNANCE_OFFICER"],
+  "publish:retry": ["DATA_GOVERNANCE_OFFICER", "ADMINISTRATOR"],
+  "audit:read": ["DATA_GOVERNANCE_OFFICER", "ADMINISTRATOR"],
+} as const satisfies Record<string, readonly Role[]>;
+export type Permission = keyof typeof PERMISSIONS;
 
-export function viewerFor(role: Role): Viewer {
-  return { role, canSeeRestricted: RESTRICTED_READERS.has(role) };
+export function can(role: Role, permission: Permission): boolean {
+  return (PERMISSIONS[permission] as readonly Role[]).includes(role);
 }
 
-export type ViewerResolver = (req: Request) => Viewer;
+export function permissionsOf(role: Role): Permission[] {
+  return (Object.keys(PERMISSIONS) as Permission[]).filter((p) => can(role, p));
+}
 
-/** Phase 4: every request is an anonymous Business User. */
-export const anonymousBusinessUser: ViewerResolver = () => viewerFor("BUSINESS_USER");
+export function viewerFor(role: Role): Viewer {
+  return { role, canSeeRestricted: can(role, "metadata:read-restricted") };
+}

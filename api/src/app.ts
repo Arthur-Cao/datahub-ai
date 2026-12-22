@@ -1,18 +1,21 @@
+import cookieParser from "cookie-parser";
 import express, { type Express } from "express";
 import helmet from "helmet";
-import type { Queryable } from "./db.js";
+import { authenticate, checkOrigin } from "./auth/middleware.js";
+import { authRouter } from "./auth/routes.js";
+import { type AuthConfig, DEFAULT_AUTH } from "./config.js";
+import type { Database } from "./db.js";
 import { errorHandler } from "./errors.js";
-import { apiRouter } from "./routes.js";
-import { anonymousBusinessUser, type ViewerResolver } from "./viewer.js";
+import { catalogRouter } from "./routes.js";
 
 export interface AppOptions {
-  db: Queryable;
-  resolveViewer?: ViewerResolver;
+  db: Database;
+  auth?: AuthConfig;
   /** Request/error logger; defaults to the console. Tests pass a no-op. */
   log?: (msg: string, err?: unknown) => void;
 }
 
-export function createApp({ db, resolveViewer = anonymousBusinessUser, log = defaultLog }: AppOptions): Express {
+export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog }: AppOptions): Express {
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -22,7 +25,9 @@ export function createApp({ db, resolveViewer = anonymousBusinessUser, log = def
     res.on("finish", () => log(`${req.method} ${path} ${res.statusCode} ${(performance.now() - start).toFixed(1)}ms`));
     next();
   });
-  app.use("/api", apiRouter(db, resolveViewer));
+  app.use("/api", checkOrigin(auth.allowedOrigins), express.json({ limit: "10kb" }), cookieParser(), authenticate(db));
+  app.use("/api/auth", authRouter(db, auth));
+  app.use("/api", catalogRouter(db));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "unknown endpoint" } });
   });

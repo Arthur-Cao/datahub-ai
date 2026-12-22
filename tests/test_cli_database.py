@@ -32,7 +32,7 @@ def test_end_to_end_governed_flow(capsys, test_db_env, baseline_snapshot):
     snap = ("--mock-snapshot", str(baseline_snapshot))
 
     code, out, _ = run(capsys, "db", "migrate")
-    assert code == 0 and "Applied 8 migration(s)" in out and test_db_env.password not in out
+    assert code == 0 and "Applied 9 migration(s)" in out and test_db_env.password not in out
     assert run(capsys, "db", "migrate")[1].strip().endswith("is up to date.")
 
     code, out, _ = run(capsys, *snap, "sync", "--mode", "full", "--json")
@@ -67,6 +67,34 @@ def test_import_of_invalid_file_is_rejected(capsys, test_db_env, baseline_snapsh
     code, out, _ = run(capsys, "--mock-snapshot", str(baseline_snapshot), "definitions", "import",
                        str(CASES / "invalid_empty_values.xlsx"))
     assert code == 1 and "REJECTED" in out
+
+
+@pytest.mark.integration
+def test_users_load_and_set_password(capsys, test_db_env, monkeypatch):
+    run(capsys, "db", "migrate")
+    monkeypatch.setenv("DEMO_USER_PASSWORD", "cli-test-password-42")
+    users_csv = str(REPO_ROOT / "sample_data" / "users.csv")
+    code, out, _ = run(capsys, "users", "load", users_csv, "--insecure-fast-hash")
+    assert code == 0 and "{'created': 50, 'updated': 0, 'unchanged': 0}" in out
+    assert "cli-test-password-42" not in out and "WARNING" in out
+    code, out, _ = run(capsys, "users", "load", users_csv, "--insecure-fast-hash")
+    assert "{'created': 0, 'updated': 0, 'unchanged': 50}" in out
+
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO("a-brand-new-password\n"))
+    code, out, _ = run(capsys, "users", "set-password", "jill.rhodes", "--password-stdin")
+    assert code == 0 and "sessions revoked" in out and "a-brand-new-password" not in out
+
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO("short\n"))
+    code, _, err = run(capsys, "users", "set-password", "jill.rhodes", "--password-stdin")
+    assert code == 2 and "at least 12" in err
+
+
+@pytest.mark.integration
+def test_users_load_requires_a_demo_password(capsys, test_db_env, monkeypatch):
+    run(capsys, "db", "migrate")
+    monkeypatch.setenv("DEMO_USER_PASSWORD", "")
+    code, _, err = run(capsys, "users", "load", str(REPO_ROOT / "sample_data" / "users.csv"))
+    assert code == 2 and "DEMO_USER_PASSWORD" in err
 
 
 @pytest.mark.integration

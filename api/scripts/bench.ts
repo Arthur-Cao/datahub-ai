@@ -4,15 +4,16 @@
  * Prerequisite: python -m scripts.bench.seed_bench_db   (~50,000 objects in POSTGRES_BENCH_DB)
  * Run:          npm run bench
  *
- * Starts the real Express app on an ephemeral 127.0.0.1 port, connected as the read-only API role, and measures
- * end-to-end HTTP latency (routing + validation + SQL + JSON) for a fixed mix of scenarios, sequentially.
+ * Starts the real Express app on an ephemeral 127.0.0.1 port, connected as the API role, signs in once as the bench
+ * user (a Business User created by the seed script, password DEMO_USER_PASSWORD) and measures end-to-end HTTP latency
+ * (session lookup + routing + validation + SQL + JSON) for a fixed mix of scenarios, sequentially.
  * The whole run is repeated with index scans disabled for the session (`enable_indexscan/bitmapscan = off`), which
  * shows what the indexes contribute without dropping them. EXPLAIN ANALYZE of one search is printed for both.
  */
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.js";
 import { loadConfig, loadDotEnv } from "../src/config.js";
-import { createPool } from "../src/db.js";
+import { createDatabase, createPool } from "../src/db.js";
 import { buildSearchQueries } from "../src/queries/catalog.js";
 import { viewerFor } from "../src/viewer.js";
 
@@ -22,6 +23,7 @@ const WARMUP_ROUNDS = 5;
 loadDotEnv();
 const benchDb = process.env.POSTGRES_BENCH_DB?.trim() || "datahub_bench";
 const config = loadConfig({ ...process.env, POSTGRES_DB: benchDb });
+const BENCH_USER = "bench.reader";          // created by scripts/bench/seed_bench_db.py
 
 interface Mode { name: string; pgOptions?: string }
 const MODES: Mode[] = [
@@ -35,17 +37,23 @@ function percentile(sorted: number[], p: number): number {
 }
 
 async function runMode(mode: Mode, scenarios: Array<[string, string]>) {
-  const pool = createPool(config.db, { pgOptions: mode.pgOptions });
+  const pool = createDatabase(config.db, { pgOptions: mode.pgOptions });
   const app = createApp({ db: pool, log: () => {} });
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const times = new Map<string, number[]>(scenarios.map(([name]) => [name, []]));
   try {
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: BENCH_USER, password: process.env.DEMO_USER_PASSWORD ?? "" }),
+    });
+    if (login.status !== 200) throw new Error(`login as ${BENCH_USER} failed (HTTP ${login.status}); re-run the seed script`);
+    const cookie = login.headers.getSetCookie()[0]!.split(";")[0]!;
     for (let round = 0; round < WARMUP_ROUNDS + ROUNDS; round++) {
       for (const [name, path] of scenarios) {
         const t0 = performance.now();
-        const res = await fetch(base + path);
+        const res = await fetch(base + path, { headers: { Cookie: cookie } });
         await res.arrayBuffer();
         const ms = performance.now() - t0;
         if (res.status !== 200) throw new Error(`${name}: HTTP ${res.status}`);

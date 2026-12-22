@@ -81,7 +81,26 @@ Split into 4a (backend) and 4b (frontend) with a demo in between (agreed with th
 | 4b.1 | React + Vite + Tailwind app, API proxy, `npm run dev` for both | Done |
 | 4b.2 | Catalog page: search, filters, pagination, status badges (URL-synced) | Done |
 | 4b.3 | Table detail page (definition vs UC comment, columns) and overview page | Done |
-| 4b.4 | Component/page tests (Vitest + Testing Library); review and commit | Tests done — 16 passed; commit waiting for approval |
+| 4b.4 | Component/page tests (Vitest + Testing Library); review and commit | Done — 16 passed (`0f57cd6`) |
+
+## Phase 5 task list
+
+Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a demo (agreed with the developer).
+
+| # | Task | Status |
+|---|---|---|
+| 5a.1 | Migration 009: `users`, `user_sessions`, append-only `audit_logs`, `datahub_workflow` grants | Done |
+| 5a.2 | scrypt hashing shared by Python and Node; CLI `users load`, `users set-password` | Done |
+| 5a.3 | API login/logout/me, sessions, lockout, CSRF defences; sign-in required; viewer from the session | Done |
+| 5a.4 | Role permission map with separation of duties (ADR-028); ADR-009 confirmed | Done |
+| 5a.5 | UI: login page, user menu, sign-out, session-expiry redirect | Done |
+| 5a.6 | Tests (Python, API, web) and benchmark re-run; review and commit | Done — 268 / 63 / 22 passed, p95 64 ms; commit waiting for approval |
+| 5b.1 | Migration: `change_requests`, `approval_history`, `updated_by`, view-refresh function | Planned |
+| 5b.2 | Workflow state machine + endpoints; approval transaction with row locks and version checks | Planned |
+| 5b.3 | UI: propose change, my requests, approval queue with diff, request timeline | Planned |
+| 5b.4 | Tests: unauthorised/self approval → 403, concurrent approvals → one 200 + one 409, stale base → 409, audit | Planned |
+| 5b.5 | Load the 32 open sample requests (DRAFT + PENDING_APPROVAL) | Planned |
+| 5c.1 | `publish-approved` batch job, `metadata_publish_jobs`, retry; retire Excel `publish --apply` | Planned |
 
 ## Milestones
 

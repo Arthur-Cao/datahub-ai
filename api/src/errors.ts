@@ -17,10 +17,19 @@ export function errorHandler(log: (msg: string, err: unknown) => void): ErrorReq
       res.status(400).json({
         error: {
           code: "INVALID_REQUEST",
-          message: "invalid query parameters",
+          message: "invalid request parameters",
           details: err.issues.map((i) => ({ field: i.path.join(".") || null, message: i.message })),
         },
       });
+      return;
+    }
+    // Malformed JSON body (from express.json): a client error, without echoing the body back.
+    if (typeof err === "object" && err !== null && (err as { type?: string }).type === "entity.parse.failed") {
+      res.status(400).json({ error: { code: "INVALID_REQUEST", message: "malformed JSON body" } });
+      return;
+    }
+    if (typeof err === "object" && err !== null && (err as { type?: string }).type === "entity.too.large") {
+      res.status(413).json({ error: { code: "PAYLOAD_TOO_LARGE", message: "request body too large" } });
       return;
     }
     if (err instanceof HttpError) {

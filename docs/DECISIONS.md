@@ -52,9 +52,11 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Consequences:** consistent classifications; tables with any PII column are `RESTRICTED`, which is why the
   permission model filters at column level (ADR-009).
 
-## ADR-009 Column-level permission filtering for RESTRICTED metadata — Proposed (confirm in Phase 5)
+## ADR-009 Column-level permission filtering for RESTRICTED metadata — Accepted (proposed Phase 0, confirmed Phase 5a)
 - **Decision:** all users see table metadata; RESTRICTED column metadata only for Data Engineers, Data Governance
   Officers, Administrators or explicit grants. The synthetic activity and RAG evaluation data follow this assumption.
+- **Phase 5a:** confirmed by the developer as part of the permission matrix (ADR-028). Explicit per-user grants
+  (`metadata_access_permissions`) remain planned; roles are the only mechanism so far.
 
 ## ADR-010 Python 3.14 project venv — Accepted with risk (Phase 0, updated Phase 1)
 - **Decision:** use the installed Python 3.14 in a project venv; verify PySpark and ML libraries in Phase 2/8 and
@@ -206,6 +208,10 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   member. Passwords never appear in migrations. Views run with their owner's rights, so base tables stay inaccessible.
 - **Consequences:** even a bug or injection in the API cannot modify metadata or read base tables — tested from both
   Python and Node (`permission denied`). Phase 5 adds narrowly scoped write grants for the workflow tables.
+- **Phase 5a update:** migration 009 adds a second NOLOGIN group, `datahub_workflow`, and `create-api-role` makes the
+  API login a member of both. Its grants are column-level where possible: read the login columns of `users` (not
+  `email`), update only `failed_login_count`, `locked_until`, `last_login_at`; insert/read `user_sessions` and update
+  only `revoked_at`; insert-only on `audit_logs`. No DELETE anywhere. Users are created only by the Python CLI.
 
 ## ADR-024 Permission filtering inside the SQL, with a server-side viewer — Accepted (Phase 4)
 - **Decision:** every catalog query takes a `Viewer { role, canSeeRestricted }`. Until authentication exists (Phase 5)
@@ -215,6 +221,8 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   Names, types and sensitivity stay visible (ADR-009).
 - **Consequences:** Phase 5 only replaces the viewer resolver with one based on the session. Tests prove a business user
   cannot find a restricted column by its definition text while a data engineer can.
+- **Phase 5a update:** done — the viewer now comes from the session (`currentViewer(res)`, ADR-026); the queries did not
+  change. Tests sign in as each of the four roles through real sessions.
 
 ## ADR-025 Search performance: measured at 50,000 objects, then fixed — Accepted (Phase 4)
 - **Context:** the first implementation passed with the 249 demo objects but failed NFR1 at 50,000 synthetic objects
@@ -229,3 +237,48 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Consequences:** overall p95 54 ms, worst scenario p95 85 ms; with index scans disabled p95 536 ms. A benchmark
   database (`POSTGRES_BENCH_DB`) and `npm run bench` make the result reproducible. Migration 006 was not edited:
   the fix is a new migration, as ADR-019 requires.
+- **Phase 5a update:** re-measured with authentication (session lookup on every request): overall p95 64.0 ms.
+
+## ADR-026 Server-side sessions in PostgreSQL with an HttpOnly cookie — Accepted (Phase 5a)
+- **Decision:** `POST /api/auth/login` verifies the password and stores a session row; the browser receives a random
+  256-bit token in the cookie `datahub_session` (`HttpOnly`, `SameSite=Strict`, `Path=/`, `Max-Age` = 8 h,
+  `Secure` when served over HTTPS). Only SHA-256(token) is stored. Every request looks the session up
+  (`authenticate` middleware); all endpoints except `/api/health` and login require it. Logout and password changes
+  revoke sessions immediately; deactivated users lose access on their next request.
+- **Login hardening:** one generic answer ("Invalid username or password") for unknown user, wrong password, locked
+  or inactive account; scrypt always runs (dummy hash for unknown users) so timing does not reveal usernames;
+  5 consecutive failures lock the account for 15 minutes (atomic counter in one `UPDATE`).
+- **CSRF:** `SameSite=Strict`, plus state-changing requests from a browser `Origin` outside `ALLOWED_ORIGINS` (or with
+  `Sec-Fetch-Site: cross-site`) are refused, and login accepts only `application/json` (≤ 10 kB, strict schema).
+- **Alternatives:** JWT in local storage (readable by any injected script; cannot be revoked before expiry); JWT in a
+  cookie (still needs a deny-list for logout, i.e. server state anyway); third-party identity provider (planned for a
+  real deployment — out of scope locally).
+- **Consequences:** one extra indexed query per request (measured: ADR-025 update). No idle timeout yet (absolute
+  lifetime only); no per-IP rate limiting (account lockout only) — both listed as limitations.
+
+## ADR-027 Password hashing with scrypt from the standard libraries — Accepted (Phase 5a)
+- **Decision:** `scrypt$N$r$p$salt$key` hashes with N=2^15, r=8, p=3 (the OWASP-equivalent of N=2^17, p=1 with a quarter of
+  the memory; ~0.6 s on this laptop), 16-byte random salt, 32-byte key, constant-time comparison. The Python CLI creates
+  hashes (`hashlib.scrypt`); the API verifies them (`crypto.scrypt`). A fixed test vector is checked by both test suites.
+- **Alternatives:** Argon2id (OWASP's first choice, but a native npm/pip dependency); bcrypt (72-byte input limit, native
+  dependency); PBKDF2 (not memory-hard).
+- **Consequences:** no new dependency. Parameters are stored per hash, so they can be raised later. Automated test setup
+  uses `--insecure-fast-hash` (N=2^10) to stay fast; the flag is hidden from `--help` and prints a warning.
+
+## ADR-028 Role-based permissions with separation of duties — Accepted (Phase 5a)
+- **Decision:** one role per user (`users.role`), and a permission map in code (`api/src/viewer.ts`):
+
+  | Permission | Business User | Data Engineer | Data Governance Officer | Administrator |
+  |---|---|---|---|---|
+  | Browse catalog (non-restricted) | ✓ | ✓ | ✓ | ✓ |
+  | Read RESTRICTED column definitions (`metadata:read-restricted`) | – | ✓ | ✓ | ✓ |
+  | Create/submit own change requests (`change-request:create`) | ✓ (objects they can fully see) | ✓ | ✓ | ✓ |
+  | Approve/reject (`change-request:review`) | – | – | ✓, never their own | – |
+  | Retry publishing, read the audit log | – | – | ✓ | ✓ |
+
+- **Separation of duties:** Administrators run the platform but cannot approve definitions; nobody approves their own
+  request (Phase 5b). User management stays in the CLI for now.
+- **Alternatives:** `roles`/`user_roles` tables with many-to-many assignment (no need yet: the synthetic users have
+  exactly one role); permissions in the database (harder to review than one typed map).
+- **Consequences:** checks are `requirePermission(...)` middleware plus, for data, the SQL filters of ADR-024.
+  The UI receives the permission list only to hide buttons — the API enforces every rule.

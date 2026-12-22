@@ -18,8 +18,8 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 1 | Unity Catalog setup (Databricks SQL, mock provider) | Complete — mock provider is Simulated; Databricks checks pending |
 | 2 | Data dictionary ingestion, validation, publishing | Complete — publishing runs on the Simulated provider only |
 | 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | Complete — sync source is the Simulated provider |
-| 4 | React frontend + Node.js REST API, metadata browsing | **In review** — read-only API, search (p95 54 ms at 50k objects) and catalog UI |
-| 5 | Authentication, approval workflow, audit | Planned |
+| 4 | React frontend + Node.js REST API, metadata browsing | Complete — search API (p95 < 100 ms at 50k objects) and catalog UI |
+| 5 | Authentication, approval workflow, audit | **In progress** — 5a sign-in, sessions, roles and audit log in review; workflow (5b) and publishing (5c) planned |
 | 6 | User behaviour tracking | Planned |
 | 7 | Recommendation engine | Planned |
 | 8 | Generative AI metadata assistant (RAG) | Planned |
@@ -88,10 +88,11 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai definitions import sample_data\data_dictionary.xlsx
 .\.venv\Scripts\python -m datahub_ai reconcile                                     # definitions vs UC comments
 
-# Web app: read-only API role (POSTGRES_API_USER/PASSWORD in .env), then API + UI
+# Web app: least-privilege API role (POSTGRES_API_USER/PASSWORD in .env), demo users, then API + UI
 .\.venv\Scripts\python -m datahub_ai db create-api-role
+.\.venv\Scripts\python -m datahub_ai users load sample_data\users.csv   # password: DEMO_USER_PASSWORD in .env
 npm install
-npm run dev                                   # open http://127.0.0.1:5173
+npm run dev                                   # open http://127.0.0.1:5173 and sign in, e.g. as jill.rhodes
 
 # Run all tests (database tests skip if PostgreSQL is not running; run the suites one after another)
 .\.venv\Scripts\python -m pytest

@@ -1,38 +1,43 @@
-import type pg from "pg";
+/** Catalog endpoints, called by signed-in synthetic users (a Business User unless stated otherwise). */
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import type { Database } from "../src/db.js";
 import { escapeLike, type SearchItem } from "../src/queries/catalog.js";
-import { viewerFor } from "../src/viewer.js";
-import { N_COLUMNS, N_TABLES, testPool } from "./helpers.js";
+import { N_COLUMNS, N_TABLES, signedIn, testDb, USERS } from "./helpers.js";
 
-let pool: pg.Pool;
+type Agent = Awaited<ReturnType<typeof signedIn>>;
+let pool: Database;
 let app: ReturnType<typeof createApp>;
+let business: Agent;
+let engineer: Agent;
 const quiet = () => {};
 
-beforeAll(() => {
-  pool = testPool();
+beforeAll(async () => {
+  pool = testDb();
   app = createApp({ db: pool, log: quiet });
+  business = await signedIn(app, USERS.business);
+  engineer = await signedIn(app, USERS.engineer);
 });
 afterAll(async () => {
   await pool.end();
 });
 
 const search = async (query: Record<string, string | number>) => {
-  const res = await request(app).get("/api/search").query(query);
+  const res = await business.get("/api/search").query(query);
   expect(res.status).toBe(200);
   return res.body as { items: SearchItem[]; total: number; totalCapped: boolean; page: number; pageSize: number };
 };
 
 describe("health and overview", () => {
   it("reports a healthy database", async () => {
-    const res = await request(app).get("/api/health");
+    const res = await business.get("/api/health");
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: "ok", database: "ok" });
   });
 
   it("returns status counts, facets and the last sync", async () => {
-    const res = await request(app).get("/api/catalog/overview");
+    const res = await business.get("/api/catalog/overview");
     expect(res.status).toBe(200);
     const { counts, facets, lastSync, lastSuccessfulSync } = res.body;
     const sum = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
@@ -71,7 +76,7 @@ describe("search", () => {
   });
 
   it("searches business definitions too", async () => {
-    const table = (await request(app).get("/api/tables/ecommerce_dev.sales.customer_order")).body.table;
+    const table = (await business.get("/api/tables/ecommerce_dev.sales.customer_order")).body.table;
     const phrase = (table.businessDefinition as string).split(" ").slice(1, 4).join(" ");
     const body = await search({ q: phrase, type: "TABLE" });
     expect(body.items.map((i) => i.fullName)).toContain("ecommerce_dev.sales.customer_order");
@@ -114,7 +119,7 @@ describe("search", () => {
   });
 
   it("refuses to page beyond the result window", async () => {
-    const res = await request(app).get("/api/search").query({ page: 101, pageSize: 100 });
+    const res = await business.get("/api/search").query({ page: 101, pageSize: 100 });
     expect(res.status).toBe(400);
     expect(res.body.error.details[0].message).toMatch(/first 10000 results/);
   });
@@ -135,16 +140,14 @@ describe("search", () => {
     [{ q: "x".repeat(101) }, "q"],
     [{ unknown: "1" }, null],
   ])("rejects invalid parameters %j", async (query, field) => {
-    const res = await request(app).get("/api/search").query(query);
+    const res = await business.get("/api/search").query(query);
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe("INVALID_REQUEST");
     if (field) expect(res.body.error.details.map((d: { field: string }) => d.field)).toContain(field);
   });
 });
 
-describe("restricted metadata (ADR-009, viewer fixed server-side)", () => {
-  const engineerApp = () => createApp({ db: pool, log: quiet, resolveViewer: () => viewerFor("DATA_ENGINEER") });
-
+describe("restricted metadata (ADR-009, viewer from the session)", () => {
   it("hides RESTRICTED column definitions from a business user", async () => {
     const body = await search({ type: "COLUMN", sensitivity: "RESTRICTED", pageSize: 100 });
     expect(body.total).toBeGreaterThan(0);
@@ -155,33 +158,33 @@ describe("restricted metadata (ADR-009, viewer fixed server-side)", () => {
   });
 
   it("does not let a business user find a RESTRICTED column by its definition text", async () => {
-    const res = await request(engineerApp()).get("/api/search")
+    const res = await engineer.get("/api/search")
       .query({ type: "COLUMN", sensitivity: "RESTRICTED", pageSize: 100 });
     const restricted = (res.body.items as SearchItem[]).find((i) => i.businessDefinition);
     expect(restricted).toBeDefined();
     const text = restricted!.businessDefinition!;
 
-    const asEngineer = await request(engineerApp()).get("/api/search").query({ q: text });
+    const asEngineer = await engineer.get("/api/search").query({ q: text });
     expect((asEngineer.body.items as SearchItem[]).map((i) => i.fullName)).toContain(restricted!.fullName);
     const asBusiness = await search({ q: text });
     expect(asBusiness.items.map((i) => i.fullName)).not.toContain(restricted!.fullName);
   });
 
   it("masks definitions and UC comments in table detail", async () => {
-    const res = await request(app).get("/api/tables/ecommerce_dev.customer.customer_info");
+    const res = await business.get("/api/tables/ecommerce_dev.customer.customer_info");
     expect(res.status).toBe(200);
     const hidden = (res.body.columns as Array<SearchItem & { ucComment: string | null }>)
       .filter((c) => c.sensitivity === "RESTRICTED");
     expect(hidden.length).toBeGreaterThan(0);
     for (const c of hidden) expect([c.businessDefinition, c.ucComment, c.definitionRestricted]).toEqual([null, null, true]);
 
-    const asEngineer = await request(engineerApp()).get("/api/tables/ecommerce_dev.customer.customer_info");
+    const asEngineer = await engineer.get("/api/tables/ecommerce_dev.customer.customer_info");
     const visible = (asEngineer.body.columns as SearchItem[]).filter((c) => c.sensitivity === "RESTRICTED");
     expect(visible.every((c) => c.businessDefinition && !c.definitionRestricted)).toBe(true);
   });
 
   it("ignores any client attempt to claim a role", async () => {
-    const res = await request(app).get("/api/search").set("X-Role", "ADMINISTRATOR")
+    const res = await business.get("/api/search").set("X-Role", "ADMINISTRATOR")
       .query({ type: "COLUMN", sensitivity: "RESTRICTED" });
     expect((res.body.items as SearchItem[]).every((i) => i.businessDefinition === null)).toBe(true);
   });
@@ -189,7 +192,7 @@ describe("restricted metadata (ADR-009, viewer fixed server-side)", () => {
 
 describe("table detail", () => {
   it("returns the table and its columns in ordinal order", async () => {
-    const res = await request(app).get("/api/tables/ecommerce_dev.sales.customer_order");
+    const res = await business.get("/api/tables/ecommerce_dev.sales.customer_order");
     expect(res.status).toBe(200);
     const { table, columns } = res.body;
     expect(table).toMatchObject({ objectType: "TABLE", dataDomain: "Sales", syncStatus: "DRIFTED", definitionVersion: 2 });
@@ -200,9 +203,9 @@ describe("table detail", () => {
   });
 
   it("returns 404 for an unknown table and 400 for a malformed name", async () => {
-    expect((await request(app).get("/api/tables/ecommerce_dev.sales.nope")).status).toBe(404);
+    expect((await business.get("/api/tables/ecommerce_dev.sales.nope")).status).toBe(404);
     for (const bad of ["DROP%20TABLE%20x", "a.b", "a.b.c.d", "ecommerce_dev.sales.Customer"]) {
-      const res = await request(app).get(`/api/tables/${bad}`);
+      const res = await business.get(`/api/tables/${bad}`);
       expect(res.status).toBe(400);
     }
   });
@@ -210,22 +213,25 @@ describe("table detail", () => {
 
 describe("sync runs and errors", () => {
   it("lists recent sync runs and validates the limit", async () => {
-    const res = await request(app).get("/api/sync-runs").query({ limit: 5 });
+    const res = await business.get("/api/sync-runs").query({ limit: 5 });
     expect(res.status).toBe(200);
     expect(res.body.items[0]).toMatchObject({ mode: "FULL", status: "SUCCEEDED" });
-    expect((await request(app).get("/api/sync-runs").query({ limit: 0 })).status).toBe(400);
+    expect((await business.get("/api/sync-runs").query({ limit: 0 })).status).toBe(400);
   });
 
   it("returns JSON 404 for unknown endpoints", async () => {
-    const res = await request(app).get("/api/nope");
+    const res = await business.get("/api/nope");
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe("NOT_FOUND");
   });
 
   it("hides internal error details", async () => {
-    const failing = { query: async () => { throw new Error('relation "secret_table" does not exist'); } };
+    const fail = async (): Promise<never> => { throw new Error('relation "secret_table" does not exist'); };
+    const failing: Database = { query: fail, transaction: fail, end: async () => {} };
     const logged: unknown[] = [];
-    const res = await request(createApp({ db: failing, log: (_m, e) => logged.push(e) })).get("/api/search");
+    // A well-formed session cookie makes the session lookup reach the (failing) database.
+    const res = await request(createApp({ db: failing, log: (_m, e) => logged.push(e) })).get("/api/search")
+      .set("Cookie", `datahub_session=${"a".repeat(43)}`);
     expect(res.status).toBe(500);
     expect(res.body).toEqual({ error: { code: "INTERNAL_ERROR", message: "internal server error" } });
     expect(JSON.stringify(res.body)).not.toContain("secret_table");
@@ -233,19 +239,27 @@ describe("sync runs and errors", () => {
   });
 
   it("sends security headers", async () => {
-    const res = await request(app).get("/api/health");
+    const res = await business.get("/api/health");
     expect(res.headers["x-content-type-options"]).toBe("nosniff");
     expect(res.headers["x-powered-by"]).toBeUndefined();
   });
 });
 
-describe("least privilege (the API role is read-only)", () => {
+describe("least privilege (the API role reads serving views; writes only sessions, audit and lockout)", () => {
   it.each([
     "DELETE FROM metadata_sync_runs",
     "UPDATE catalog_search SET business_name = 'x'",
     "SELECT * FROM table_definitions",
     "CREATE TABLE hack (id int)",
     "REFRESH MATERIALIZED VIEW catalog_search",
+    "SELECT email FROM users",
+    "UPDATE users SET role = 'ADMINISTRATOR'",
+    "UPDATE users SET password_hash = 'x'",
+    "INSERT INTO users (user_id, username, department, role, email) VALUES ('X1', 'xx.x', 'd', 'ADMINISTRATOR', 'e')",
+    "DELETE FROM user_sessions",
+    "UPDATE user_sessions SET expires_at = now() + interval '1 year'",
+    "UPDATE audit_logs SET action = 'X'",
+    "DELETE FROM audit_logs",
   ])("rejects: %s", async (sql) => {
     await expect(pool.query(sql)).rejects.toThrow(/permission denied|must be owner/);
   });

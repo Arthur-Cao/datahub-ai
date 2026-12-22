@@ -1,9 +1,9 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 4: synthetic data generators,
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 5a: synthetic data generators,
 > the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator, the publisher, the
-> PostgreSQL schema (migrations), governed definitions, the UC structure sync, reconciliation and the read-only
-> catalog REST API and the React catalog UI are implemented;
+> PostgreSQL schema (migrations), governed definitions, the UC structure sync, reconciliation, the catalog REST API,
+> the React catalog UI, and sign-in with role-based permissions are implemented; the approval workflow is next (5b);
 > the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
 > (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
@@ -72,8 +72,9 @@ flowchart LR
 | Governed definitions **[Implemented]** | Python | `datahub_ai/definitions/`: master copy of business metadata, versioned per object; import = validate then upsert in one transaction. Approval **[Planned, Phase 5]** | `python -m datahub_ai definitions import` (bootstrap) |
 | Sync pipeline **[Implemented]** on the **[Simulated]** provider | Python | `datahub_ai/sync/`: UC **structure** → `uc_*` tables; full + incremental (watermark with overlap), SHA-256 content hashes, soft delete/restore, mass-deletion guard, run log; never writes definitions or UC | `python -m datahub_ai sync` |
 | Reconciliation **[Implemented]** | SQL views + Python | `catalog_table_entries` / `catalog_column_entries` compare definitions with UC comments | `python -m datahub_ai reconcile` |
-| REST API — catalog **[Implemented, Phase 4a]**; workflow, auth, activity, recommendations, assistant **[Planned]** | TypeScript (Express 5, `pg`, zod, helmet) | `api/`: read-only `GET /api/health`, `/api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; connects as the read-only role (ADR-023); permission filter in SQL with a server-side viewer (ADR-024); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
-| Frontend — catalog **[Implemented, Phase 4b]**; upload, approvals, assistant **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
+| User accounts **[Implemented, Phase 5a]** | Python | `datahub_ai/auth/`: scrypt password hashes (ADR-027), load the synthetic users, set passwords (clears lockout, revokes sessions); every change audited | `python -m datahub_ai users load / set-password` |
+| REST API — catalog **[Implemented, Phase 4a]**; auth **[Implemented, Phase 5a]**; workflow, activity, recommendations, assistant **[Planned]** | TypeScript (Express 5, `pg`, zod, helmet, cookie-parser) | `api/`: `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`; `GET /api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs` (sign-in required); public `GET /api/health`. Server-side sessions (ADR-026), role permissions (ADR-028), viewer from the session with the permission filter in SQL (ADR-024); least-privilege DB role (ADR-023); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
+| Frontend — catalog **[Implemented, Phase 4b]**; sign-in **[Implemented, Phase 5a]**; upload, approvals, assistant **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: login page (safe return path), user menu and sign-out, redirect to login when a session expires; catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
 | Recommendation engine **[Planned, Phase 7]** | Python (Pandas/NumPy/scikit-learn) | Compute recommendations, write `recommendation_results` | Batch job |
 | Embedding + RAG **[Planned, Phase 8]** | Python (batch embeddings) + TypeScript (query path) | Build chunks, embed, store in pgvector, retrieve, generate answers | Batch + API |
 
@@ -125,27 +126,38 @@ disappearing (it is then `ORPHANED`), and the two sides are written by different
 | Indexes on `catalog_search` | Unique `full_name` (needed for concurrent refresh); `pg_trgm` GIN on the three search columns; B-tree on the result order `(object_type DESC, full_name)`; filter and table-detail B-trees (ADR-025) |
 | `datahub_readonly` role (`007`) | NOLOGIN group with `SELECT` on `catalog_search`, the reconciliation views and `metadata_sync_runs`; the API's login role is a member (ADR-023) |
 
-### 4.3 Planned (later phases)
+### 4.3 Added in Phase 5a (`009`)
+
+| Object | Purpose / key points |
+|---|---|
+| `users` | One row per person: username, department, one role (CHECK), scrypt `password_hash` (never the password), `is_active`, `failed_login_count`, `locked_until`, `last_login_at`. Written by the Python CLI; the API may only update the lockout/last-login columns |
+| `user_sessions` | Server-side sessions: SHA-256 of the cookie token (unique), user, `expires_at`, `revoked_at` |
+| `audit_logs` | Append-only trail (actor, action, entity, JSONB details); triggers reject UPDATE, DELETE and TRUNCATE, even by the owner |
+| `datahub_workflow` role | NOLOGIN group with column-level write grants for the API (ADR-023 update); no DELETE anywhere |
+
+### 4.4 Planned (later phases)
 
 | Table | Purpose |
 |---|---|
-| `users`, `roles`, `user_roles` | Identity and RBAC (password hashes only) |
-| `metadata_access_permissions` | Which roles/users can see which domains / sensitivity levels |
+| `metadata_access_permissions` | Explicit per-user grants beyond the role (ADR-009) |
 | `approval_requests`, `approval_history` | Workflow state + immutable state transitions |
 | `metadata_publish_jobs` | Publishing attempts, results, retry counts; also lets reconciliation tell `DRIFTED` (UC edited) from "pending publish" (definition newer) |
 | `user_activity` | Behaviour events |
 | `recommendation_results` | Precomputed recommendations per user and strategy |
 | `metadata_embeddings` | Chunk text, metadata reference, `vector` column (pgvector) |
-| `audit_logs` | Append-only audit trail |
 
 Tables are created by the migration of the phase that first needs them (no empty tables for future phases).
 
-## 5. Permission model (assumption, to be confirmed in Phase 5)
+## 5. Authentication and permission model (confirmed in Phase 5a)
 
+- Every endpoint except `/api/health` and login requires a signed-in user. Identity comes only from the server-side
+  session (ADR-026); no header, parameter or body field can change it.
 - Table-level metadata is visible to all authenticated users.
 - Column metadata classified `RESTRICTED` (PII such as mobile number, email, date of birth, card last four
-  digits) is visible only to Data Engineers, Data Governance Officers and Administrators, or via explicit grant.
+  digits) is visible only to Data Engineers, Data Governance Officers and Administrators (explicit grants planned).
 - Search, recommendations and RAG retrieval apply the same filter **in the database query**, before ranking.
+- Actions follow the role permission matrix with separation of duties (ADR-028): only Data Governance Officers
+  approve, never their own requests.
 
 ## 6. Synthetic data
 

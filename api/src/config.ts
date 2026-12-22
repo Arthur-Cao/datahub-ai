@@ -1,6 +1,6 @@
 /**
  * API configuration from environment variables (the repository's git-ignored `.env` is loaded by `loadDotEnv`).
- * The API connects with the read-only login role (POSTGRES_API_USER), never with the database owner.
+ * The API connects with its least-privilege login role (POSTGRES_API_USER), never with the database owner.
  * The password is never logged.
  */
 import { existsSync } from "node:fs";
@@ -18,11 +18,30 @@ const schema = z.object({
   POSTGRES_API_PASSWORD: z.string().min(16),
   API_HOST: z.string().min(1).default("127.0.0.1"),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  SESSION_TTL_HOURS: z.coerce.number().min(0.25).max(24).default(8),
+  SESSION_COOKIE_SECURE: z.enum(["true", "false"]).default("false"),
+  ALLOWED_ORIGINS: z.string().default("http://127.0.0.1:5173,http://localhost:5173"),
 });
+
+export interface AuthConfig {
+  /** Absolute session lifetime. */
+  sessionTtlHours: number;
+  /** Set the cookie's Secure flag (HTTPS only). */
+  cookieSecure: boolean;
+  /** Browser origins allowed to send state-changing requests (CSRF defence). */
+  allowedOrigins: string[];
+}
+
+export const DEFAULT_AUTH: AuthConfig = {
+  sessionTtlHours: 8,
+  cookieSecure: false,
+  allowedOrigins: ["http://127.0.0.1:5173", "http://localhost:5173"],
+};
 
 export interface Config {
   db: { host: string; port: number; database: string; user: string; password: string };
   api: { host: string; port: number };
+  auth: AuthConfig;
 }
 
 /** Load `<repo>/.env` if present. Variables already set in the environment take precedence. */
@@ -42,5 +61,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     db: { host: e.POSTGRES_HOST, port: e.POSTGRES_PORT, database: e.POSTGRES_DB, user: e.POSTGRES_API_USER,
           password: e.POSTGRES_API_PASSWORD },
     api: { host: e.API_HOST, port: e.API_PORT },
+    auth: {
+      sessionTtlHours: e.SESSION_TTL_HOURS,
+      cookieSecure: e.SESSION_COOKIE_SECURE === "true",
+      allowedOrigins: e.ALLOWED_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean),
+    },
   };
 }

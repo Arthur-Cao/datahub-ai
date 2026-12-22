@@ -1,16 +1,40 @@
 # Progress
 
-_Last updated: 2026-12-21_
+_Last updated: 2026-12-22_
 
 ## Current phase
 
-**Phase 4 — Full-stack app: implementation complete, awaiting developer review and commit of step 4b.**
-Acceptance criteria met: API integration tests pass (35); search p95 < 300 ms locally (54 ms at 50,000 objects);
-the UI shows the catalog and details. Split agreed with the developer: 4a (backend, committed `c11f8e5`) and 4b (UI).
+**Phase 5 — Governance workflow.** Split agreed with the developer: **5a** sign-in + roles (implemented, awaiting
+review and commit), **5b** change requests + approval + audit, **5c** publishing approved definitions (Python batch job).
+Phase 5 acceptance criteria (unauthorised approval impossible, concurrent approvals safe, full audit trail) are
+addressed in 5b/5c.
 
 ## Completed
 
-### Phase 4b (2026-12-22, not yet committed)
+### Phase 5a (2026-12-22, not yet committed)
+- **[Implemented]** Migration `009_auth`: `users` (scrypt hash, one role, lockout state), `user_sessions` (SHA-256 of
+  the token only), append-only `audit_logs` (triggers block UPDATE/DELETE/TRUNCATE), `datahub_workflow` group with
+  column-level grants and no DELETE (ADR-023 update, ADR-026).
+- **[Implemented]** Python `datahub_ai/auth/`: scrypt hashing (N=2^15, r=8, p=3; ADR-027); CLI `users load` (50
+  synthetic users, initial password `DEMO_USER_PASSWORD` from `.env`, idempotent, keeps changed passwords) and
+  `users set-password` (prompt or `--password-stdin`; clears lockout, revokes sessions); every change audited.
+- **[Implemented]** API: `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`; HttpOnly +
+  SameSite=Strict session cookie (8 h); generic login errors, timing-equalised unknown users, lockout after 5 failures
+  for 15 min; Origin/Sec-Fetch-Site check and JSON-only bodies (CSRF); every catalog endpoint requires sign-in and the
+  viewer now comes from the session (ADR-024 update); role permission map with separation of duties (ADR-028);
+  ADR-009 confirmed.
+- **[Implemented]** UI: login page (safe `?next=` return path), user menu with role and sign-out, automatic return to
+  the login page when a session expires; footer shows the real role.
+- Benchmark re-run with sign-in (session lookup per request): **p95 64.0 ms** at 50,000 objects (was 54.4 ms).
+- New dependency: API `cookie-parser` 1.4.7 (+ dev `@types/cookie-parser`); `npm audit`: 0 vulnerabilities.
+- Local `datahub` database: migrated to 009, API role re-granted, 50 users loaded (full-cost hashes, ~36 s).
+- Tests (run 2026-12-22, sequentially): Python **268 passed** (24 new: hashing, user load/reset/lockout/sessions, audit
+  immutability, grants, CLI); API **63 passed** (28 new: login/logout/expiry/inactive, lockout, cookie flags, CSRF and
+  input limits, four roles through real sessions, audit trail, cross-language hash vector, extended least-privilege
+  checks); web **22 passed** (6 new: redirect + return, failed sign-in, open-redirect guard, sign-out, session expiry,
+  role footer); `tsc --noEmit` clean; `vite build` OK (99 kB gzipped JS).
+
+### Phase 4b (committed `0f57cd6`, 2026-12-22)
 - **[Implemented]** `web/` (npm workspace): React 19 + React Router 8 + TanStack Query 5 + Tailwind 4 + Vite 8.
   - Catalog: debounced search, filters (type, domain, schema, sensitivity, status), pagination, "10,000+" totals,
     status and sensitivity badges, "Restricted — definition hidden" notes; all state in the URL (shareable, back button).
@@ -137,7 +161,15 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - Incremental sync still lists every table through the mock provider (needed to detect deletions); a Databricks
   provider should list names + `last_altered` cheaply and fetch columns only for candidates (ADR-020).
 - The Python jobs connect as the database owner; only the API uses a least-privilege role (ADR-021, ADR-023).
-- No authentication yet: the API treats every request as a Business User (ADR-024); Phase 5 adds sessions.
+- Sessions have an absolute lifetime (8 h) but no idle timeout; there is no per-IP rate limiting (account lockout
+  only), so many usernames can be tried slowly from one address. Account lockout can be abused to lock out a known user
+  for 15 minutes (accepted trade-off for a local demo).
+- Users are managed only through the CLI (no admin UI); one role per user; explicit per-user grants are planned.
+- The session cookie is not `Secure` in local development (plain HTTP on 127.0.0.1); set `SESSION_COOKIE_SECURE=true`
+  behind HTTPS (Phase 9).
+- The audit log's append-only triggers stop accidental or application changes; a database superuser could still
+  disable them (a real deployment would ship audit events to separate, write-once storage).
+- Expired and revoked session rows are kept (no clean-up job yet).
 - Search totals above 10,000 are reported as "10,000+" and paging stops at result 10,000 (ADR-025).
 - The search view is refreshed only by sync and definitions import; a manual change to the base tables needs a refresh.
 - The Python and API test suites share `datahub_test` and must not run at the same time.
@@ -151,14 +183,14 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - Mock UC starts with baseline comments; a real workspace starts without comments (ADR-012).
 - Python 3.14 compatibility of sentence-transformers (Phase 8) and PySpark (only if a phase needs it) is not yet
   verified (ADR-010).
-- The permission model used by the synthetic data (RESTRICTED columns hidden from Business Users) is an
-  assumption to be confirmed in Phase 5.
 - Reproducibility is guaranteed for the pinned library versions; upgrading Faker/NumPy may change outputs
   (the freshness test will detect this).
 
 ## Next steps
 
-1. Developer review and commit of Phase 4b.
-2. Phase 5 — Governance workflow: authentication (hashed passwords, sessions), RBAC, change requests with a state
-   machine and concurrency control, approval → definitions → publish, audit trail; the API viewer comes from the session.
-3. Optional, any time: run capability checks C1–C10 and record the results.
+1. Developer review, demo and commit of Phase 5a.
+2. Phase 5b — change requests (`DRAFT → PENDING_APPROVAL → APPROVED/REJECTED`), approval queue, optimistic concurrency
+   (`version` + `base_version`, row locks), approval writes the governed definition, approval history and audit.
+3. Phase 5c — `publish-approved` batch job (`FOR UPDATE SKIP LOCKED`, `metadata_publish_jobs`, retry), retire
+   `publish --apply` from Excel.
+4. Optional, any time: run capability checks C1–C10 and record the results.

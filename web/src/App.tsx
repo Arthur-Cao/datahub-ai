@@ -1,13 +1,16 @@
 import { Link, Route, Routes } from "react-router";
+import { RequireAuth } from "./auth";
 import { Layout } from "./components/Layout";
 import { CatalogPage } from "./pages/CatalogPage";
+import { LoginPage } from "./pages/LoginPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { TablePage } from "./pages/TablePage";
 
 export function App() {
   return (
     <Routes>
-      <Route element={<Layout />}>
+      <Route path="login" element={<LoginPage />} />
+      <Route element={<RequireAuth><Layout /></RequireAuth>}>
         <Route index element={<CatalogPage />} />
         <Route path="overview" element={<OverviewPage />} />
         <Route path="tables/:fullName" element={<TablePage />} />

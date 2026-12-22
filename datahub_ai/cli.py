@@ -8,12 +8,15 @@ Usage (from the repository root):
     python -m datahub_ai definitions import <file.xlsx> [--json]
     python -m datahub_ai sync [--mode full|incremental] [--allow-mass-delete] [--json]
     python -m datahub_ai reconcile [--show STATUS ...] [--json]
+    python -m datahub_ai users load <users.csv> [--reset-passwords] [--insecure-fast-hash]
+    python -m datahub_ai users set-password <username> [--password-stdin]
 
 `publish` is a dry run unless --apply is given. Only the [Simulated] mock provider exists:
 --apply writes to the local mock Unity Catalog and stands in for an approved change request
 until the approval workflow is built (Phase 5). `definitions import` is the Phase 3 bootstrap
 path into the governed definitions; from Phase 5 the same write path sits behind approval.
-Database settings come from the environment or the git-ignored .env file.
+Database settings come from the environment or the git-ignored .env file. `users load` gives new
+users the password in DEMO_USER_PASSWORD (from .env); passwords are never printed.
 
 Exit codes: 0 = success, 1 = validation errors / failed or aborted run / failed items,
 2 = configuration or connection problem.
@@ -22,6 +25,7 @@ Exit codes: 0 = success, 1 = validation errors / failed or aborted run / failed 
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import logging
 import os
@@ -31,8 +35,10 @@ from pathlib import Path
 import psycopg
 from dotenv import load_dotenv
 
-from datahub_ai.db import (READONLY_GROUP, DbConfigError, DbSettings, MigrationError, connect, ensure_api_role,
-                           migrate)
+from datahub_ai.auth import (DEFAULT_COST, INSECURE_FAST_COST, check_password_policy, load_users, read_users_csv,
+                             set_password)
+from datahub_ai.db import (READONLY_GROUP, WORKFLOW_GROUP, DbConfigError, DbSettings, MigrationError, connect,
+                           ensure_api_role, migrate)
 from datahub_ai.definitions import import_definitions, record_rejected_import
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
@@ -165,8 +171,47 @@ def cmd_db_create_api_role(args: argparse.Namespace) -> int:
                                       owner=settings.user)
         except ValueError as e:
             raise ConfigError(str(e)) from e
-    print(f"{'Created' if created else 'Updated'} read-only API role {user!r} "
-          f"(member of {READONLY_GROUP}, CONNECT on {settings.dbname}).")
+    print(f"{'Created' if created else 'Updated'} API role {user!r} "
+          f"(member of {READONLY_GROUP} and {WORKFLOW_GROUP}, CONNECT on {settings.dbname}).")
+    return 0
+
+
+def cmd_users_load(args: argparse.Namespace) -> int:
+    password = os.environ.get("DEMO_USER_PASSWORD", "")
+    try:
+        check_password_policy(password)
+        users = read_users_csv(args.file)
+    except ValueError as e:
+        raise ConfigError(f"DEMO_USER_PASSWORD / users file: {e}") from e
+    except FileNotFoundError as e:
+        raise ConfigError(str(e)) from e
+    cost = INSECURE_FAST_COST if args.insecure_fast_hash else DEFAULT_COST
+    with connect(_db_settings()) as conn:
+        report = load_users(conn, users, initial_password=password, cost=cost,
+                            reset_passwords=args.reset_passwords)
+    print(f"Users from {args.file.name}: {report.to_dict()}")
+    if report.created or args.reset_passwords:
+        print("New or reset accounts use the password in DEMO_USER_PASSWORD (.env).")
+    if args.insecure_fast_hash:
+        print("WARNING: --insecure-fast-hash used weak hashing parameters; for automated tests only.")
+    return 0
+
+
+def cmd_users_set_password(args: argparse.Namespace) -> int:
+    if args.password_stdin:
+        if hasattr(sys.stdin, "reconfigure"):
+            sys.stdin.reconfigure(encoding="utf-8")
+        password = sys.stdin.readline().rstrip("\r\n")
+    else:
+        password = getpass.getpass(f"New password for {args.username}: ")
+        if getpass.getpass("Repeat: ") != password:
+            raise ConfigError("the passwords do not match")
+    with connect(_db_settings()) as conn:
+        try:
+            set_password(conn, args.username, password)
+        except (ValueError, LookupError) as e:
+            raise ConfigError(str(e)) from e
+    print(f"Password set for {args.username}; lockout cleared and existing sessions revoked.")
     return 0
 
 
@@ -258,8 +303,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     db = sub.add_parser("db", help="PostgreSQL schema management").add_subparsers(dest="db_command", required=True)
     db.add_parser("migrate", help="apply pending migrations from db/migrations").set_defaults(func=cmd_db_migrate)
-    db.add_parser("create-api-role", help="create/update the API's read-only login role from .env").set_defaults(
-        func=cmd_db_create_api_role)
+    db.add_parser("create-api-role", help="create/update the API's least-privilege login role from .env"
+                  ).set_defaults(func=cmd_db_create_api_role)
+
+    u = sub.add_parser("users", help="user accounts (synthetic users)").add_subparsers(dest="users_command",
+                                                                                     required=True)
+    ul = u.add_parser("load", help="create/update users from a CSV (new users get DEMO_USER_PASSWORD)")
+    ul.add_argument("file", type=Path)
+    ul.add_argument("--reset-passwords", action="store_true", help="also reset existing users' passwords")
+    ul.add_argument("--insecure-fast-hash", action="store_true", help=argparse.SUPPRESS)   # automated tests only
+    ul.set_defaults(func=cmd_users_load)
+    up = u.add_parser("set-password", help="set a user's password (prompted), clear lockout, revoke sessions")
+    up.add_argument("username")
+    up.add_argument("--password-stdin", action="store_true", help="read the password from the first stdin line")
+    up.set_defaults(func=cmd_users_set_password)
 
     d = sub.add_parser("definitions", help="governed business definitions (master data)").add_subparsers(
         dest="definitions_command", required=True)

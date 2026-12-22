@@ -201,3 +201,38 @@ configuration and no cross-origin attack surface during development.
 ### Testing layers
 API: integration tests against a real, seeded database (Vitest + supertest). UI: component/page tests in jsdom with a
 mocked `fetch` (Testing Library queries by role and label, like a user). Browser end-to-end tests come in Phase 9.
+
+## Phase 5a
+
+### Password hashing is deliberately slow
+A password hash (scrypt) is designed to cost time *and memory*: ~0.6 s and 32 MB per attempt here. One login does not
+notice; an attacker with a stolen table who tries billions of guesses does. A random salt per user means equal
+passwords get different hashes, so one cracked hash does not reveal the others. Fast hashes (SHA-256) are right for
+change detection (Phase 3 content hashes) and wrong for passwords.
+
+### Sessions vs JWT
+A session is a row on the server; the browser holds only a random ticket (like a claim ticket at a cloakroom). Logout
+deletes the right to use it immediately. A JWT carries the claims itself and is valid until it expires — logout needs a
+deny-list, which is server state again. Storing only SHA-256 of the ticket means a leaked `user_sessions` table cannot
+be replayed.
+
+### Cookie flags
+`HttpOnly`: JavaScript cannot read the cookie (an XSS bug cannot steal the session). `SameSite=Strict`: the browser does
+not send it on requests started by other sites (CSRF). `Secure`: HTTPS only (off on http://127.0.0.1, on in Phase 9).
+
+### Do not leak which usernames exist
+Same message and roughly the same time for "no such user" and "wrong password": the API runs scrypt against a dummy
+hash when the user does not exist. Otherwise an attacker could first collect valid usernames, then guess passwords.
+
+### Lockout with one atomic UPDATE
+`SET failed_login_count = failed_login_count + 1 ...` in a single statement: two concurrent failed logins cannot both
+read 4 and write 5. Same idea as a MERGE instead of read-modify-write in a pipeline.
+
+### Append-only audit log
+A trigger rejects UPDATE/DELETE/TRUNCATE on `audit_logs`, and the API role only has INSERT. Like an immutable bronze
+layer: you add facts, you never rewrite history. A superuser can still disable triggers — a real system ships audit
+events to separate write-once storage.
+
+### UI hiding is not security
+The UI receives the user's permission list only to hide buttons. Every rule is enforced by the API (middleware) and the
+database (grants, SQL filters). Tests call the API directly to prove it.

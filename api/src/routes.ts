@@ -1,12 +1,15 @@
-/** HTTP routes: validate input with zod, call a query, return JSON. All routes are read-only GETs. */
+/**
+ * Catalog routes: validate input with zod, call a query, return JSON. Read-only GETs.
+ * Everything except /health requires a signed-in user; the viewer comes from the session (currentViewer).
+ */
 import { Router } from "express";
 import { z } from "zod";
+import { currentViewer, requireUser } from "./auth/middleware.js";
 import type { Queryable } from "./db.js";
 import { HttpError } from "./errors.js";
 import {
   getOverview, getTable, listSyncRuns, OBJECT_TYPES, RESULT_WINDOW, searchCatalog, SENSITIVITIES, SYNC_STATUSES,
 } from "./queries/catalog.js";
-import type { ViewerResolver } from "./viewer.js";
 
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 const optionalText = (max: number) => z.string().trim().max(max).optional().transform((v) => (v ? v : undefined));
@@ -30,7 +33,7 @@ const tableName = z.string().max(767).transform((s) => s.split(".")).pipe(
 
 const syncRunsQuery = z.object({ limit: z.coerce.number().int().min(1).max(100).default(10) }).strict();
 
-export function apiRouter(db: Queryable, resolveViewer: ViewerResolver): Router {
+export function catalogRouter(db: Queryable): Router {
   const r = Router();
 
   r.get("/health", async (_req, res) => {
@@ -38,20 +41,22 @@ export function apiRouter(db: Queryable, resolveViewer: ViewerResolver): Router 
     res.json({ status: "ok", database: "ok" });
   });
 
+  r.use(requireUser);
+
   r.get("/catalog/overview", async (_req, res) => {
     res.json(await getOverview(db));
   });
 
   r.get("/search", async (req, res) => {
     const params = searchQuery.parse(req.query);
-    res.json(await searchCatalog(db, resolveViewer(req), params));
+    res.json(await searchCatalog(db, currentViewer(res), params));
   });
 
   r.get("/tables/:fullName", async (req, res) => {
     const parsed = tableName.safeParse(req.params.fullName);
     if (!parsed.success) throw new HttpError(400, "INVALID_REQUEST", "fullName must be catalog.schema.table");
     const [catalog, schema, table] = parsed.data;
-    const detail = await getTable(db, resolveViewer(req), catalog, schema, table);
+    const detail = await getTable(db, currentViewer(res), catalog, schema, table);
     if (!detail) throw new HttpError(404, "NOT_FOUND", `table ${parsed.data.join(".")} not found`);
     res.json(detail);
   });

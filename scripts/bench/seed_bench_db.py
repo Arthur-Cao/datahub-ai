@@ -24,9 +24,12 @@ from pathlib import Path
 from dotenv import load_dotenv
 from psycopg import sql
 
+from datahub_ai.auth import load_users
 from datahub_ai.db import DbSettings, connect, ensure_api_role, migrate
 
 CATALOG = "bench_catalog"
+BENCH_USER = {"user_id": "BENCH1", "username": "bench.reader", "department": "Benchmark", "role": "BUSINESS_USER",
+              "email": "bench.reader@datahub-demo.example.com"}
 SCHEMAS = 40
 NOUNS = ("customer", "order", "payment", "invoice", "product", "stock", "shipment", "supplier", "refund",
          "campaign", "session", "account", "ledger", "price", "warehouse", "return", "loyalty", "review",
@@ -152,6 +155,9 @@ def main(argv: list[str] | None = None) -> int:
         api_user, api_pw = os.environ.get("POSTGRES_API_USER", ""), os.environ.get("POSTGRES_API_PASSWORD", "")
         if api_user and api_pw:
             ensure_api_role(conn, user=api_user, password=api_pw, dbname=bench_db, owner=settings.user)
+        demo_pw = os.environ.get("DEMO_USER_PASSWORD", "")
+        if demo_pw:     # the benchmark signs in as this Business User (default hash cost, like a real account)
+            load_users(conn, [BENCH_USER], initial_password=demo_pw, reset_passwords=True)
         objects = conn.execute("SELECT count(*) FROM catalog_search").fetchone()[0]
     print(f"Seeded {settings.describe()}: {counts} -> {objects} searchable objects")
     return 0

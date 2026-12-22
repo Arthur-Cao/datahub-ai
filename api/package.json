@@ -2,7 +2,7 @@
   "name": "@datahub/api",
   "version": "0.4.0",
   "private": true,
-  "description": "DataHub AI read-only catalog REST API (Express + TypeScript)",
+  "description": "DataHub AI REST API: catalog search and sign-in (Express + TypeScript)",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
@@ -12,12 +12,14 @@
     "bench": "tsx scripts/bench.ts"
   },
   "dependencies": {
+    "cookie-parser": "1.4.7",
     "express": "5.3.0",
     "helmet": "9.0.0",
     "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/cookie-parser": "1.4.10",
     "@types/express": "5.0.6",
     "@types/node": "24.19.5",
     "@types/pg": "8.23.1",
