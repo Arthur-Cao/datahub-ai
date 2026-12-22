@@ -18,6 +18,7 @@ from typing import Literal
 import psycopg
 from psycopg.types.json import Jsonb
 
+from datahub_ai.db.serving import refresh_catalog_search
 from datahub_ai.ingestion.validator import Change
 
 Source = Literal["BASELINE_IMPORT", "UPLOAD", "UI"]
@@ -127,6 +128,8 @@ def import_definitions(conn: psycopg.Connection, changes: list[Change], *, file_
             report.items.append(_upsert(conn, c, source, run_id))
         conn.execute("UPDATE definition_import_runs SET counts = %s WHERE run_id = %s",
                      (Jsonb(report.counts), run_id))
+        if any(i.action != "UNCHANGED" for i in report.items):
+            refresh_catalog_search(conn)     # the search view changes in the same commit
     return report
 
 

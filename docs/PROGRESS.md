@@ -4,17 +4,32 @@ _Last updated: 2026-12-21_
 
 ## Current phase
 
-**Phase 3 — PostgreSQL & sync: implementation complete, awaiting developer review and commit.**
-Acceptance criteria met: migrations apply from scratch (and are a no-op when re-run); full and incremental sync tests
-pass; the deletion guard is tested; reconciliation against governed definitions is tested. The sync source is the
-**[Simulated]** mock Unity Catalog.
-
-Architecture change agreed at the start of Phase 3 (ADR-018): **governed definitions are mastered in DataHub**
-(upload/UI); UC comments are a publish target; UC is authoritative only for structure.
+**Phase 4 — Full-stack app: step 4a (backend) complete, awaiting developer demo/review; step 4b (React UI) not started.**
+Split agreed with the developer: 4a = search view + indexes, read-only Express API, API tests, benchmark; 4b = UI.
 
 ## Completed
 
-### Phase 3 (2026-12-21)
+### Phase 4a (2026-12-22, not yet committed)
+- **[Implemented]** Migrations `006`–`008`: `catalog_search` materialized view (v2 after benchmarking), `pg_trgm`
+  indexes, result-order B-tree, `datahub_readonly` group role (ADR-022, ADR-023, ADR-025).
+- **[Implemented]** Python: sync and definitions import refresh the view `CONCURRENTLY` in their transaction;
+  `python -m datahub_ai db create-api-role` (read-only login role from `.env`).
+- **[Implemented]** `api/` (npm workspace): Express 5 + TypeScript, `pg`, zod validation, helmet; endpoints
+  `/api/health`, `/api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; binds 127.0.0.1;
+  connects as the read-only role; RESTRICTED column definitions hidden and unsearchable for the fixed server-side
+  `BUSINESS_USER` viewer (ADR-024); errors without internals.
+- **[Implemented]** Benchmark: `scripts/bench/seed_bench_db.py` (50,000 objects) + `npm run bench`. First version failed
+  NFR1 (p95 823 ms); after diagnosis with `EXPLAIN ANALYZE` and migration 008: **p95 54 ms overall, worst scenario
+  85 ms**; 536 ms with index scans disabled ([BENCHMARKS.md](BENCHMARKS.md)).
+- New dependencies: API `express` 5.3.0, `pg` 8.23.1, `zod` 4.6.7, `helmet` 9.0.0; dev `typescript` 7.1.2, `tsx`,
+  `vitest` 5.1.2, `supertest`, `@types/*` (`npm audit`: 0 vulnerabilities).
+- Tests: Python **244 passed** (8 new: search-view refresh, API role); API **35 passed** (Vitest + supertest against
+  `datahub_test` seeded by the Python CLI); `tsc --noEmit` clean. Run on 2026-12-22.
+
+### Phase 3 (committed `1297529`, 2026-12-21)
+Architecture change agreed at the start of Phase 3 (ADR-018): **governed definitions are mastered in DataHub**
+(upload/UI); UC comments are a publish target; UC is authoritative only for structure.
+
 - **[Implemented]** `docker-compose.yml`: `pgvector/pgvector:1.0.0-pg17` (PostgreSQL 17.12, pgvector 1.0.0), port on
   127.0.0.1 only, named volume, healthcheck; credentials in git-ignored `.env` (random local password) (ADR-021).
 - **[Implemented]** `db/migrations/001–005` + runner `datahub_ai/db/migrate.py`: checksums, one transaction, advisory
@@ -105,7 +120,11 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - The mass-deletion guard covers tables only, not columns within surviving tables.
 - Incremental sync still lists every table through the mock provider (needed to detect deletions); a Databricks
   provider should list names + `last_altered` cheaply and fetch columns only for candidates (ADR-020).
-- The application connects as the database owner; least-privilege roles are planned (ADR-021).
+- The Python jobs connect as the database owner; only the API uses a least-privilege role (ADR-021, ADR-023).
+- No authentication yet: the API treats every request as a Business User (ADR-024); Phase 5 adds sessions.
+- Search totals above 10,000 are reported as "10,000+" and paging stops at result 10,000 (ADR-025).
+- The search view is refreshed only by sync and definitions import; a manual change to the base tables needs a refresh.
+- The Python and API test suites share `datahub_test` and must not run at the same time.
 - Generated Databricks SQL is verified by parsing (sqlglot), not by execution; capability checks C1–C10 are pending.
 - sqlglot cannot parse `CREATE CATALOG`; that statement is checked textually.
 - If Free Edition does not allow `CREATE CATALOG`, the fallback catalog name differs from `ecommerce_dev`, which the
@@ -121,7 +140,6 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Developer review and commit of Phase 3.
-2. Optional, any time: run capability checks C1–C10 and record the results.
-3. Phase 4 — Full-stack app: Express + TypeScript API reading the reconciliation views; React + Vite + Tailwind UI
-   for catalog browse/search/filter/pagination; search indexes; p95 < 300 ms locally.
+1. Developer demo/review of Phase 4a (optionally commit it as a checkpoint).
+2. Phase 4b — React + Vite + Tailwind UI: catalog search/filter/pagination, table detail, overview.
+3. Optional, any time: run capability checks C1–C10 and record the results.

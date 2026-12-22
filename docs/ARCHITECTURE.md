@@ -1,8 +1,9 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 3: synthetic data generators,
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 4a: synthetic data generators,
 > the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator, the publisher, the
-> PostgreSQL schema (migrations), governed definitions, the UC structure sync and reconciliation are implemented;
+> PostgreSQL schema (migrations), governed definitions, the UC structure sync, reconciliation and the read-only
+> catalog REST API are implemented; the React UI is Phase 4b;
 > the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
 > (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
@@ -71,7 +72,7 @@ flowchart LR
 | Governed definitions **[Implemented]** | Python | `datahub_ai/definitions/`: master copy of business metadata, versioned per object; import = validate then upsert in one transaction. Approval **[Planned, Phase 5]** | `python -m datahub_ai definitions import` (bootstrap) |
 | Sync pipeline **[Implemented]** on the **[Simulated]** provider | Python | `datahub_ai/sync/`: UC **structure** → `uc_*` tables; full + incremental (watermark with overlap), SHA-256 content hashes, soft delete/restore, mass-deletion guard, run log; never writes definitions or UC | `python -m datahub_ai sync` |
 | Reconciliation **[Implemented]** | SQL views + Python | `catalog_table_entries` / `catalog_column_entries` compare definitions with UC comments | `python -m datahub_ai reconcile` |
-| REST API **[Planned, Phase 4+]** | TypeScript (Express) | Catalog, search, workflow, auth, activity, recommendations, assistant endpoints | Node.js service |
+| REST API — catalog **[Implemented, Phase 4a]**; workflow, auth, activity, recommendations, assistant **[Planned]** | TypeScript (Express 5, `pg`, zod, helmet) | `api/`: read-only `GET /api/health`, `/api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; connects as the read-only role (ADR-023); permission filter in SQL with a server-side viewer (ADR-024); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
 | Frontend **[Planned, Phase 4+]** | TypeScript (React) | Catalog UI, upload, approvals, dashboard, assistant chat | Static SPA (Vite) |
 | Recommendation engine **[Planned, Phase 7]** | Python (Pandas/NumPy/scikit-learn) | Compute recommendations, write `recommendation_results` | Batch job |
 | Embedding + RAG **[Planned, Phase 8]** | Python (batch embeddings) + TypeScript (query path) | Build chunks, embed, store in pgvector, retrieve, generate answers | Batch + API |
@@ -115,9 +116,16 @@ citations → answer, or "insufficient information".
 
 Definitions are joined to UC objects by **name, not by foreign key**: a definition must survive its UC object
 disappearing (it is then `ORPHANED`), and the two sides are written by different processes.
-Search indexes are added in Phase 4 together with the queries that need them.
 
-### 4.2 Planned (later phases)
+### 4.2 Added in Phase 4 (`006`–`008`)
+
+| Object | Purpose / key points |
+|---|---|
+| `catalog_search` (materialized view, v2 in `008`) | One row per table/column for the API: definitions, domain/owner (inherited by columns), sensitivity, `sync_status`, pre-lowered `search_name`, `search_definition_all`, `search_definition_public` (NULL for RESTRICTED columns). Refreshed `CONCURRENTLY` by sync and definitions import inside their transactions (ADR-022) |
+| Indexes on `catalog_search` | Unique `full_name` (needed for concurrent refresh); `pg_trgm` GIN on the three search columns; B-tree on the result order `(object_type DESC, full_name)`; filter and table-detail B-trees (ADR-025) |
+| `datahub_readonly` role (`007`) | NOLOGIN group with `SELECT` on `catalog_search`, the reconciliation views and `metadata_sync_runs`; the API's login role is a member (ADR-023) |
+
+### 4.3 Planned (later phases)
 
 | Table | Purpose |
 |---|---|

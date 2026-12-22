@@ -64,7 +64,23 @@ copies UC **structure** and reconciles it with the definitions instead of treati
 | 3.4 | Sync: full + incremental (watermark, hashes), soft delete/restore, mass-deletion guard, run log | Done on the **[Simulated]** provider |
 | 3.5 | Reconciliation views + `reconcile` command | Done — all five statuses tested |
 | 3.6 | Integration tests on a separate test database (skip when the DB is down) | Done — 236 passed; 35 skip without DB |
-| 3.7 | Review and commit | Waiting for approval |
+| 3.7 | Review and commit | Done (`1297529`) |
+
+## Phase 4 task list
+
+Split into 4a (backend) and 4b (frontend) with a demo in between (agreed with the developer).
+
+| # | Task | Status |
+|---|---|---|
+| 4a.1 | `catalog_search` materialized view + trigram/B-tree indexes, refreshed by sync/import | Done (migrations 006, 008) |
+| 4a.2 | Read-only database role for the API | Done (migration 007, `db create-api-role`) |
+| 4a.3 | Express + TypeScript API: health, overview, search, table detail, sync runs | Done |
+| 4a.4 | API integration tests (Vitest + supertest, data seeded by the Python CLI) | Done — 35 passed |
+| 4a.5 | Benchmark at 50,000 objects, p95 < 300 ms | Done — p95 54 ms (first version 823 ms, fixed) |
+| 4b.1 | React + Vite + Tailwind app, API proxy, `npm run dev` for both | Not started |
+| 4b.2 | Catalog page: search, filters, pagination, status badges (URL-synced) | Not started |
+| 4b.3 | Table detail page (definition vs UC comment, columns) and overview page | Not started |
+| 4b.4 | Component tests; review and commit | Not started |
 
 ## Milestones
 

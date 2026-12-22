@@ -4,6 +4,7 @@ Usage (from the repository root):
     python -m datahub_ai validate <file.xlsx> [--json]
     python -m datahub_ai publish  <file.xlsx> [--apply] [--json]
     python -m datahub_ai db migrate
+    python -m datahub_ai db create-api-role
     python -m datahub_ai definitions import <file.xlsx> [--json]
     python -m datahub_ai sync [--mode full|incremental] [--allow-mass-delete] [--json]
     python -m datahub_ai reconcile [--show STATUS ...] [--json]
@@ -30,7 +31,8 @@ from pathlib import Path
 import psycopg
 from dotenv import load_dotenv
 
-from datahub_ai.db import DbConfigError, DbSettings, MigrationError, connect, migrate
+from datahub_ai.db import (READONLY_GROUP, DbConfigError, DbSettings, MigrationError, connect, ensure_api_role,
+                           migrate)
 from datahub_ai.definitions import import_definitions, record_rejected_import
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
@@ -151,6 +153,23 @@ def cmd_db_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_db_create_api_role(args: argparse.Namespace) -> int:
+    settings = _db_settings()
+    user = os.environ.get("POSTGRES_API_USER", "").strip()
+    password = os.environ.get("POSTGRES_API_PASSWORD", "")
+    if not user or not password:
+        raise ConfigError("POSTGRES_API_USER and POSTGRES_API_PASSWORD must be set (see .env.example)")
+    with connect(settings) as conn:
+        try:
+            created = ensure_api_role(conn, user=user, password=password, dbname=settings.dbname,
+                                      owner=settings.user)
+        except ValueError as e:
+            raise ConfigError(str(e)) from e
+    print(f"{'Created' if created else 'Updated'} read-only API role {user!r} "
+          f"(member of {READONLY_GROUP}, CONNECT on {settings.dbname}).")
+    return 0
+
+
 def cmd_definitions_import(args: argparse.Namespace) -> int:
     result = validate_dictionary(args.file, make_provider(args.mock_snapshot))
     with connect(_db_settings()) as conn:
@@ -239,6 +258,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     db = sub.add_parser("db", help="PostgreSQL schema management").add_subparsers(dest="db_command", required=True)
     db.add_parser("migrate", help="apply pending migrations from db/migrations").set_defaults(func=cmd_db_migrate)
+    db.add_parser("create-api-role", help="create/update the API's read-only login role from .env").set_defaults(
+        func=cmd_db_create_api_role)
 
     d = sub.add_parser("definitions", help="governed business definitions (master data)").add_subparsers(
         dest="definitions_command", required=True)

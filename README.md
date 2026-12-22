@@ -17,8 +17,8 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 0 | Planning, documentation, synthetic data | Complete |
 | 1 | Unity Catalog setup (Databricks SQL, mock provider) | Complete — mock provider is Simulated; Databricks checks pending |
 | 2 | Data dictionary ingestion, validation, publishing | Complete — publishing runs on the Simulated provider only |
-| 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | **In review** — sync source is the Simulated provider |
-| 4 | React frontend + Node.js REST API, metadata browsing | Planned |
+| 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | Complete — sync source is the Simulated provider |
+| 4 | React frontend + Node.js REST API, metadata browsing | **In progress** — read-only API and search done (p95 54 ms at 50k objects); UI next |
 | 5 | Authentication, approval workflow, audit | Planned |
 | 6 | User behaviour tracking | Planned |
 | 7 | Recommendation engine | Planned |

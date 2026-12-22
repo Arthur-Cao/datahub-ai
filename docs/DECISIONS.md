@@ -184,4 +184,48 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   composed SQL is `CREATE DATABASE` in the test fixture, built with `psycopg.sql.Identifier`.
 - **Consequences:** reproducible, private local database. Known limitation: the application connects as the database
   owner (superuser in the official image); separate least-privilege roles (migrator vs. read-only API) are planned
-  for Phase 4/9.
+  for Phase 4/9. *Phase 4 update:* the API now uses a read-only role (ADR-023); the Python jobs still use the owner.
+
+## ADR-022 Search through a materialized serving view with trigram indexes — Accepted (Phase 4)
+- **Decision:** `catalog_search` is a materialized view with one denormalised row per table and column (definition,
+  domain, owner, sensitivity, reconciliation status; columns inherit domain/owner from their table). Search uses
+  `pg_trgm` GIN indexes for substring matching on names and definitions. The Python writers refresh it with
+  `REFRESH MATERIALIZED VIEW CONCURRENTLY` inside their own transaction (sync, definitions import), so readers are
+  never blocked and the view changes exactly when the data is committed.
+- **Alternatives:** query the reconciliation views directly (`FULL OUTER JOIN`, indexes mostly unusable); full-text
+  search (`tsvector`) — word-based, it does not match identifier fragments such as `cust` in `customer_info`; an external
+  search engine (Elasticsearch/OpenSearch) — unnecessary infrastructure at this scale.
+- **Consequences:** like a Gold serving table: precomputed for the read path. The view is only as fresh as the last
+  sync/import (by design: both are the only writers). Ranking is simple and explainable: exact name, name prefix,
+  name/business name contains, definition only.
+
+## ADR-023 The API connects with a read-only database role — Accepted (Phase 4)
+- **Decision:** migration 007 creates the NOLOGIN group `datahub_readonly` with `SELECT` on `catalog_search`, the two
+  reconciliation views and `metadata_sync_runs` only. `python -m datahub_ai db create-api-role` creates/updates the
+  LOGIN role `POSTGRES_API_USER` (password from `.env`, validated name, `NOSUPERUSER NOCREATEDB NOCREATEROLE`) as a
+  member. Passwords never appear in migrations. Views run with their owner's rights, so base tables stay inaccessible.
+- **Consequences:** even a bug or injection in the API cannot modify metadata or read base tables — tested from both
+  Python and Node (`permission denied`). Phase 5 adds narrowly scoped write grants for the workflow tables.
+
+## ADR-024 Permission filtering inside the SQL, with a server-side viewer — Accepted (Phase 4)
+- **Decision:** every catalog query takes a `Viewer { role, canSeeRestricted }`. Until authentication exists (Phase 5)
+  the API resolves every request to an anonymous `BUSINESS_USER` on the server; nothing the client sends can change it.
+  For such a viewer RESTRICTED column definitions and UC comments are returned as `NULL` with
+  `definitionRestricted: true`, and are **not searchable** (they cannot leak through matches, ranking or counts).
+  Names, types and sensitivity stay visible (ADR-009).
+- **Consequences:** Phase 5 only replaces the viewer resolver with one based on the session. Tests prove a business user
+  cannot find a restricted column by its definition text while a data engineer can.
+
+## ADR-025 Search performance: measured at 50,000 objects, then fixed — Accepted (Phase 4)
+- **Context:** the first implementation passed with the 249 demo objects but failed NFR1 at 50,000 synthetic objects
+  (overall p95 823 ms). `EXPLAIN ANALYZE` showed a window count spilling to disk, an external sort for deep pages and a
+  double `ILIKE` recheck. Details and numbers: [BENCHMARKS.md](BENCHMARKS.md).
+- **Decision:** migration 008 (v2 view: pre-lowered search columns, a permission-aware searchable definition column, a
+  B-tree index on the result order); a separate count capped at 10,000 run in parallel with the page query; paging
+  limited to the first 10,000 results; `LIKE` on lowered text instead of `ILIKE`; SQL assembled only from fixed
+  fragments with every value bound (`Params` helper), adding only the filters actually requested.
+- **Alternatives:** keyset pagination (better for infinite scroll, but the UI needs page numbers); exact counts (costly
+  for broad searches, little value beyond "10,000+"); raising `work_mem` (hides the problem).
+- **Consequences:** overall p95 54 ms, worst scenario p95 85 ms; with index scans disabled p95 536 ms. A benchmark
+  database (`POSTGRES_BENCH_DB`) and `npm run bench` make the result reproducible. Migration 006 was not edited:
+  the fix is a new migration, as ADR-019 requires.

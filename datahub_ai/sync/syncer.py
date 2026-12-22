@@ -30,6 +30,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
+from datahub_ai.db.serving import refresh_catalog_search
 from datahub_ai.metadata.models import TableMetadata
 from datahub_ai.metadata.provider import MetadataProvider
 
@@ -129,6 +130,7 @@ class Syncer:
                     if not locked:
                         raise SyncAborted("another sync run is in progress")
                     candidates = self._apply(conn, run_id, snapshot, mode, before, allow_mass_delete, counts)
+                    refresh_catalog_search(conn)     # the search view changes in the same commit
                 if mode is SyncMode.INCREMENTAL and before is None:
                     report.message = "no previous successful run: every table was compared"
                 report.status = "SUCCEEDED"

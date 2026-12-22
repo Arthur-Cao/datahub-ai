@@ -1,0 +1,64 @@
+# Benchmarks
+
+## Catalog search API (NFR1: p95 < 300 ms locally) — Phase 4a, 2026-12-22
+
+**Setup.** `python -m scripts.bench.seed_bench_db` builds `datahub_bench` with the real migrations and 50,000
+deterministic synthetic objects (40 schemas × 50 tables × 24 columns; ~92 % documented). `npm run bench` starts the
+real Express app on 127.0.0.1, connected as the read-only API role, and measures end-to-end HTTP latency
+(routing, validation, SQL, JSON) sequentially: 60 rounds × 9 scenarios after 5 warm-up rounds. The run is repeated
+with `enable_indexscan = off, enable_bitmapscan = off` for the session to show what the indexes contribute.
+
+**Machine.** Laptop, Intel i7-7600U (2 cores), 16 GB RAM, Windows 10, Docker Desktop, PostgreSQL 17.12 + pgvector
+1.0.0 (`pgvector/pgvector:1.0.0-pg17`, default settings, `work_mem` 4 MB), Node.js 24.14.
+
+The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
+objects (28 %) — a deliberately harsh case; real definitions are far more varied.
+
+### Result: v2 (migration 008, current) — NFR1 met
+
+| Scenario | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|
+| browse, first page | 6.0 | 12.5 | 38.0 |
+| keyword in definitions (common) | 52.5 | 85.1 | 112.3 |
+| name fragment (`refu`) | 11.3 | 20.9 | 39.0 |
+| specific name (`refund_amount`) | 8.3 | 16.2 | 35.8 |
+| no match | 3.9 | 10.8 | 19.4 |
+| filters only | 5.2 | 11.5 | 13.9 |
+| keyword + status filter | 7.5 | 16.5 | 30.3 |
+| deep page (page 200 × 50) | 14.2 | 30.9 | 37.8 |
+| table detail (24 columns) | 4.4 | 12.8 | 54.6 |
+| **all 540 requests** | **8.1** | **54.4** | **112.3** |
+
+Same run with index scans disabled: all requests p50 59.3 ms, **p95 535.5 ms**; `q=refund` executes in 60.2 ms
+with a sequential scan versus 6.2 ms with the trigram bitmap index scans.
+
+### Result: v1 (migration 006) — NFR1 failed, kept for the record
+
+| Scenario | p50 ms | p95 ms |
+|---|---:|---:|
+| browse, first page | 127.7 | 268.6 |
+| keyword in definitions (common) | 197.6 | 302.3 |
+| deep page (page 200 × 50) | 811.8 | 1162.8 |
+| targeted searches (fragment, name, no match, filters) | 4–16 | 9–29 |
+| **all 540 requests** | **11.5** | **823.4** |
+
+`EXPLAIN (ANALYZE, BUFFERS)` showed three causes:
+
+1. `count(*) OVER ()` materialised every matching row (wide rows with definitions) and **spilled to disk**
+   (`temp read/written`), even when only 20 rows were returned.
+2. Deep pages sorted 50,000 rows with an **external merge sort (15 MB on disk)** because no index matched the
+   result order.
+3. Definition matches were re-checked **twice** with `ILIKE` (index recheck, then the filter), because the
+   permission rule was inside the `OR`.
+
+### Changes that fixed it (ADR-025)
+
+| Change | Effect |
+|---|---|
+| Separate count query, capped at 10,000 (`total` + `totalCapped`), run in parallel with the page query | No window materialisation; the count stops early |
+| Paging limited to the first 10,000 results (like Elasticsearch `max_result_window`) | Bounded `OFFSET` cost |
+| B-tree index on the result order `(object_type DESC, full_name)`; no `ORDER BY` rank when there is no search term | Browsing and deep pages walk the index instead of sorting |
+| Pre-lowered `search_name` / `search_definition_*` columns; `LIKE` instead of `ILIKE` | Cheaper recheck (byte comparison) |
+| `search_definition_public` (NULL for RESTRICTED column definitions) chosen by viewer | Permission rule becomes the indexed condition; no second pass |
+
+Reproduce: `python -m scripts.bench.seed_bench_db` then `npm run bench` (Docker Desktop running).

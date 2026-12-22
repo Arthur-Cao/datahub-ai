@@ -67,6 +67,9 @@ explain it in technical interviews.
   (PostgreSQL) → publish comments to UC; UC structure → sync pipeline → PostgreSQL `uc_*` tables →
   reconciliation views (`IN_SYNC`/`NOT_PUBLISHED`/`DRIFTED`/`UNDOCUMENTED`/`ORPHANED`) → Node.js REST API → React.
 - Schema changes only via new files in `db/migrations/NNN_name.sql`; never edit an applied migration.
+- The API is read-only in Phase 4 and connects as the `datahub_readonly` member role; every catalog query takes a
+  server-side `Viewer` and applies the RESTRICTED-column rule in SQL (ADR-024). Never derive the viewer from client input.
+- Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
   (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.
 - `MetadataProvider` interface: `mock` (local file-based UC simulation) now; `databricks` later.
@@ -107,8 +110,17 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai definitions import <file.xlsx> [--json]   # bootstrap, no approval yet
 .\.venv\Scripts\python -m datahub_ai sync [--mode full|incremental] [--allow-mass-delete] [--json]
 .\.venv\Scripts\python -m datahub_ai reconcile [--show STATUS ...] [--json]
+.\.venv\Scripts\python -m datahub_ai db create-api-role      # read-only login for the API (POSTGRES_API_*)
 
-# Run tests
+# Node.js API (npm workspaces at the repo root; API on http://127.0.0.1:3000)
+npm install
+npm run dev:api
+npm run test:api            # needs the container; reseeds datahub_test via the Python CLI
+npm run typecheck
+.\.venv\Scripts\python -m scripts.bench.seed_bench_db   # 50k objects in datahub_bench, then:
+npm run bench
+
+# Run tests (do not run the Python and API suites at the same time: both reset datahub_test)
 .\.venv\Scripts\python -m pytest
 ```
 
