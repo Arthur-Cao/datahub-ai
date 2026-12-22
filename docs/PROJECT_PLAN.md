@@ -94,12 +94,12 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 5a.3 | API login/logout/me, sessions, lockout, CSRF defences; sign-in required; viewer from the session | Done |
 | 5a.4 | Role permission map with separation of duties (ADR-028); ADR-009 confirmed | Done |
 | 5a.5 | UI: login page, user menu, sign-out, session-expiry redirect | Done |
-| 5a.6 | Tests (Python, API, web) and benchmark re-run; review and commit | Done — 268 / 63 / 22 passed, p95 64 ms; commit waiting for approval |
-| 5b.1 | Migration: `change_requests`, `approval_history`, `updated_by`, view-refresh function | Planned |
-| 5b.2 | Workflow state machine + endpoints; approval transaction with row locks and version checks | Planned |
-| 5b.3 | UI: propose change, my requests, approval queue with diff, request timeline | Planned |
-| 5b.4 | Tests: unauthorised/self approval → 403, concurrent approvals → one 200 + one 409, stale base → 409, audit | Planned |
-| 5b.5 | Load the 32 open sample requests (DRAFT + PENDING_APPROVAL) | Planned |
+| 5a.6 | Tests (Python, API, web) and benchmark re-run; review and commit | Done — 268 / 63 / 22 passed, p95 64 ms (`ee6e20a`) |
+| 5b.1 | Migration 010: `change_requests`, `approval_history`, `last_change_request_id`, view-refresh function | Done |
+| 5b.2 | Workflow state machine + endpoints; approval transaction with row locks and version checks | Done (ADR-029) |
+| 5b.3 | UI: propose change, my requests, approval queue with diff, request timeline | Done |
+| 5b.4 | Tests: unauthorised/self approval → 403, concurrent approvals → one 200 + one 409, stale base → 409, audit | Done — 272 / 134 / 32 passed; commit waiting for approval |
+| 5b.5 | Load the 32 open sample requests (DRAFT + PENDING_APPROVAL) | Done — 30 loaded, 2 skipped by rule |
 | 5c.1 | `publish-approved` batch job, `metadata_publish_jobs`, retry; retire Excel `publish --apply` | Planned |
 
 ## Milestones

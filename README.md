@@ -19,7 +19,7 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 2 | Data dictionary ingestion, validation, publishing | Complete — publishing runs on the Simulated provider only |
 | 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | Complete — sync source is the Simulated provider |
 | 4 | React frontend + Node.js REST API, metadata browsing | Complete — search API (p95 < 100 ms at 50k objects) and catalog UI |
-| 5 | Authentication, approval workflow, audit | **In progress** — 5a sign-in, sessions, roles and audit log in review; workflow (5b) and publishing (5c) planned |
+| 5 | Authentication, approval workflow, audit | **In progress** — sign-in, roles and audit log done (5a); change requests and approval in review (5b); publishing from the workflow planned (5c) |
 | 6 | User behaviour tracking | Planned |
 | 7 | Recommendation engine | Planned |
 | 8 | Generative AI metadata assistant (RAG) | Planned |
@@ -91,6 +91,7 @@ docker compose up -d --wait
 # Web app: least-privilege API role (POSTGRES_API_USER/PASSWORD in .env), demo users, then API + UI
 .\.venv\Scripts\python -m datahub_ai db create-api-role
 .\.venv\Scripts\python -m datahub_ai users load sample_data\users.csv   # password: DEMO_USER_PASSWORD in .env
+.\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data\approval_requests.csv   # optional
 npm install
 npm run dev                                   # open http://127.0.0.1:5173 and sign in, e.g. as jill.rhodes
 

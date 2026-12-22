@@ -249,7 +249,7 @@ describe("least privilege (the API role reads serving views; writes only session
   it.each([
     "DELETE FROM metadata_sync_runs",
     "UPDATE catalog_search SET business_name = 'x'",
-    "SELECT * FROM table_definitions",
+    "SELECT * FROM uc_tables",
     "CREATE TABLE hack (id int)",
     "REFRESH MATERIALIZED VIEW catalog_search",
     "SELECT email FROM users",

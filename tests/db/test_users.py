@@ -90,7 +90,7 @@ def test_workflow_group_has_only_narrow_grants(db):
 
     assert privileges("users") == set()                                  # column-level grants only, see below
     assert privileges("user_sessions") == {"SELECT", "INSERT"}
-    assert privileges("audit_logs") == {"INSERT"}
+    assert privileges("audit_logs") == {"INSERT", "SELECT"}         # SELECT since 010 (audit endpoint); never UPDATE
     readable = {c for (c,) in db.execute(
         "SELECT column_name FROM information_schema.column_privileges "
         "WHERE grantee = %s AND table_name = 'users' AND privilege_type = 'SELECT'", (WORKFLOW_GROUP,)).fetchall()}

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { ApiError, api } from "../api/client";
 import type { TableDetail } from "../api/types";
+import { useCan } from "../auth";
 import { SensitivityBadge, StatusBadge, statusHelp } from "../components/Badges";
 import { ErrorMessage, Loading, RestrictedNote } from "../components/Feedback";
 import { formatDateTime } from "../hooks";
@@ -36,6 +37,9 @@ export function TablePage() {
 function TableView({ detail, highlight }: { detail: TableDetail; highlight: string }) {
   const { table, columns } = detail;
   const outOfSync = table.syncStatus === "DRIFTED" || table.syncStatus === "NOT_PUBLISHED";
+  const canPropose = useCan("change-request:create");
+  const proposeLink = (type: "TABLE" | "COLUMN", fullName: string) =>
+    `/requests/new?type=${type}&object=${encodeURIComponent(fullName)}`;
   return (
     <div className="space-y-6">
       <nav className="text-sm text-slate-500">
@@ -51,6 +55,12 @@ function TableView({ detail, highlight }: { detail: TableDetail; highlight: stri
           <h1 className="text-2xl font-semibold tracking-tight">{table.businessName ?? table.tableName}</h1>
           <StatusBadge status={table.syncStatus} />
           <SensitivityBadge sensitivity={table.sensitivity} />
+          {canPropose && (
+            <Link to={proposeLink("TABLE", table.fullName)}
+                  className="ml-auto rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100">
+              Propose change
+            </Link>
+          )}
         </div>
         <p className="font-mono text-sm text-slate-500">{table.fullName}</p>
       </header>
@@ -108,6 +118,10 @@ function TableView({ detail, highlight }: { detail: TableDetail; highlight: stri
                     <td className="px-3 py-2"><StatusBadge status={c.syncStatus} /></td>
                     <td className="max-w-lg px-3 py-2 text-slate-700">
                       {c.definitionRestricted ? <RestrictedNote /> : (c.businessDefinition ?? <em className="text-slate-400">No definition</em>)}
+                      {canPropose && !c.definitionRestricted && (
+                        <Link to={proposeLink("COLUMN", c.fullName)} aria-label={`Propose change to ${c.columnName}`}
+                              className="ml-2 text-xs font-medium text-indigo-600 hover:underline">Propose</Link>
+                      )}
                       {drifted && (
                         <div className="mt-1 text-xs text-amber-800">
                           <span className="font-semibold">In Unity Catalog:</span> {c.ucComment ?? "(no comment)"}

@@ -7,15 +7,20 @@ import { type AuthConfig, DEFAULT_AUTH } from "./config.js";
 import type { Database } from "./db.js";
 import { errorHandler } from "./errors.js";
 import { catalogRouter } from "./routes.js";
+import { workflowRouter } from "./workflow/routes.js";
+import { SearchRefresher } from "./workflow/searchRefresher.js";
 
 export interface AppOptions {
   db: Database;
   auth?: AuthConfig;
   /** Request/error logger; defaults to the console. Tests pass a no-op. */
   log?: (msg: string, err?: unknown) => void;
+  /** Background refresher of the search view (tests pass their own to await it). */
+  refresher?: SearchRefresher;
 }
 
-export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog }: AppOptions): Express {
+export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher }: AppOptions): Express {
+  const searchRefresher = refresher ?? new SearchRefresher(db, log);
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -28,6 +33,7 @@ export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog }: AppOpti
   app.use("/api", checkOrigin(auth.allowedOrigins), express.json({ limit: "10kb" }), cookieParser(), authenticate(db));
   app.use("/api/auth", authRouter(db, auth));
   app.use("/api", catalogRouter(db));
+  app.use("/api", workflowRouter(db, searchRefresher));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "unknown endpoint" } });
   });

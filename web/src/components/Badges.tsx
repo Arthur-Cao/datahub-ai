@@ -1,4 +1,20 @@
-import type { Sensitivity, SyncStatus } from "../api/types";
+import type { RequestStatus, Sensitivity, SyncStatus } from "../api/types";
+
+const REQUEST: Record<RequestStatus, { label: string; className: string }> = {
+  DRAFT: { label: "Draft", className: "bg-slate-100 text-slate-700 ring-slate-300" },
+  PENDING_APPROVAL: { label: "Pending approval", className: "bg-sky-100 text-sky-800 ring-sky-200" },
+  APPROVED: { label: "Approved", className: "bg-emerald-100 text-emerald-800 ring-emerald-200" },
+  REJECTED: { label: "Rejected", className: "bg-rose-100 text-rose-800 ring-rose-200" },
+  WITHDRAWN: { label: "Withdrawn", className: "bg-slate-200 text-slate-600 ring-slate-300" },
+  PUBLISHING: { label: "Publishing", className: "bg-indigo-100 text-indigo-800 ring-indigo-200" },
+  PUBLISHED: { label: "Published", className: "bg-emerald-600 text-white ring-emerald-700" },
+  PUBLISH_FAILED: { label: "Publish failed", className: "bg-red-100 text-red-800 ring-red-200" },
+};
+
+export function RequestStatusBadge({ status }: { status: RequestStatus }) {
+  const s = REQUEST[status];
+  return <span className={`${base} ${s.className}`}>{s.label}</span>;
+}
 
 const STATUS: Record<SyncStatus, { label: string; className: string; help: string }> = {
   IN_SYNC: { label: "In sync", className: "bg-emerald-100 text-emerald-800 ring-emerald-200",

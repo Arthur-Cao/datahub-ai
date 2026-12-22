@@ -67,10 +67,11 @@ def test_api_role_can_read_serving_objects_only(api_role):
     with connect(api_role) as conn:
         for view in ("catalog_search", "catalog_table_entries", "catalog_column_entries", "metadata_sync_runs"):
             conn.execute(f"SELECT count(*) FROM {view}").fetchone()
-        for statement in ("SELECT * FROM table_definitions", "SELECT * FROM uc_tables",
+        for statement in ("SELECT * FROM uc_columns", "SELECT * FROM uc_tables",
                           "DELETE FROM metadata_sync_runs", "CREATE TABLE hack (id int)",
                           "SELECT email FROM users", "UPDATE users SET role = 'ADMINISTRATOR'",
-                          "DELETE FROM user_sessions", "SELECT * FROM audit_logs"):
+                          "DELETE FROM user_sessions", "DELETE FROM change_requests",
+                          "UPDATE change_requests SET requester_id = 'x'"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 conn.execute(statement)
 

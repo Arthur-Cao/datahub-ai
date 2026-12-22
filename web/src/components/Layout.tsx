@@ -46,6 +46,7 @@ export function Layout() {
             <nav className="flex gap-1">
               <NavLink to="/" end className={link}>Catalog</NavLink>
               <NavLink to="/overview" className={link}>Overview</NavLink>
+              <NavLink to="/requests" className={link}>Requests</NavLink>
             </nav>
           </div>
           <UserMenu />

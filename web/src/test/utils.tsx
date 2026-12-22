@@ -46,7 +46,9 @@ export function mockApi(handlers: Record<string, Handler>, { user = businessUser
   };
   const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    const entry = Object.entries(all).reverse().find(([prefix]) => url.pathname.startsWith(prefix));
+    // The longest matching path prefix wins (like a router): /api/x/7/approve before /api/x/7.
+    const entry = Object.entries(all).filter(([prefix]) => url.pathname.startsWith(prefix))
+      .sort(([a], [b]) => b.length - a.length)[0];
     const { status = 200, body } = entry ? entry[1](url, init)
       : { status: 404, body: { error: { code: "NOT_FOUND", message: "unknown" } } };
     if (status === 204) return new Response(null, { status });

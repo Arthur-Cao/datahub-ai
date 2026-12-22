@@ -73,6 +73,59 @@ export interface CurrentUser {
   permissions: string[];
 }
 
+/** Change requests (mirrors api/src/workflow/service.ts). */
+export const REQUEST_STATUSES = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "WITHDRAWN",
+                                 "PUBLISHING", "PUBLISHED", "PUBLISH_FAILED"] as const;
+export type RequestStatus = (typeof REQUEST_STATUSES)[number];
+export type RequestAction = "edit" | "submit" | "withdraw" | "approve" | "reject";
+
+export interface GovernedValues {
+  businessName: string;
+  businessDefinition: string | null;      // null when hidden for the viewer's role
+  sensitivity: Sensitivity;
+  dataDomain?: string;
+  dataOwner?: string;
+}
+
+export interface ChangeRequest {
+  requestId: number;
+  objectType: ObjectType;
+  fullName: string;
+  status: RequestStatus;
+  version: number;
+  baseVersion: number | null;
+  currentValues: GovernedValues | null;
+  proposedValues: GovernedValues;
+  definitionRestricted: boolean;
+  justification: string | null;
+  requester: string;
+  requesterId: string;
+  reviewer: string | null;
+  reviewComment: string | null;
+  externalRef: string | null;
+  createdAt: string;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  allowedActions: RequestAction[];
+  history: Array<{ fromStatus: RequestStatus | null; toStatus: RequestStatus; actor: string | null;
+                   comment: string | null; occurredAt: string }>;
+}
+
+export interface RequestSummary {
+  requestId: number;
+  objectType: ObjectType;
+  fullName: string;
+  status: RequestStatus;
+  version: number;
+  requester: string;
+  reviewer: string | null;
+  createdAt: string;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+}
+
+export interface RequestList { items: RequestSummary[]; total: number; page: number; pageSize: number }
+
 export interface Overview {
   counts: Record<ObjectType, Record<SyncStatus, number>>;
   facets: { domains: string[]; schemas: Array<{ catalogName: string; schemaName: string }>; sensitivities: Sensitivity[] };

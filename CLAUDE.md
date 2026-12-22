@@ -73,6 +73,10 @@ explain it in technical interviews.
   Never derive identity or role from client input. Users are created only by the Python CLI.
 - Passwords: scrypt via `datahub_ai/auth/passwords.py` (create) and `api/src/auth/passwords.ts` (verify) (ADR-027).
   `--insecure-fast-hash` is for automated test setup only. Never print `DEMO_USER_PASSWORD`.
+- Governed definitions change through approved change requests (ADR-029): one transaction per action with a row lock,
+  the client's `version`, and a `base_version` staleness check; no self-review (API + CHECK). Do not refresh
+  `catalog_search` inside the approval transaction (measured ~3 s at 50k objects); use the background refresher.
+- API test files run in alphabetical order (custom sequencer): `workflow.test.ts` changes definitions and runs last.
 - Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
   (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.
@@ -117,6 +121,7 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai db create-api-role      # least-privilege login for the API (POSTGRES_API_*)
 .\.venv\Scripts\python -m datahub_ai users load sample_data/users.csv   # 50 demo users, password DEMO_USER_PASSWORD
 .\.venv\Scripts\python -m datahub_ai users set-password <username>     # prompts; clears lockout, revokes sessions
+.\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data/approval_requests.csv   # open sample requests
 
 # Node.js workspaces at the repo root: api/ (http://127.0.0.1:3000) and web/ (http://127.0.0.1:5173)
 npm install

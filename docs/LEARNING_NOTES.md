@@ -236,3 +236,35 @@ events to separate write-once storage.
 ### UI hiding is not security
 The UI receives the user's permission list only to hide buttons. Every rule is enforced by the API (middleware) and the
 database (grants, SQL filters). Tests call the API directly to prove it.
+
+## Phase 5b
+
+### A state machine as a table
+The workflow rules are one small table: action → allowed source states → target state → who may do it. A pure function
+`decide(action, request, actor)` answers "allowed?" and is unit-tested for every action × state combination (40 cases)
+without a database. The API and the UI ("which buttons?") both use it.
+
+### Pessimistic vs optimistic locking — and why both
+- `SELECT … FOR UPDATE` (pessimistic): the second approver *waits* for the first transaction, then sees `APPROVED`
+  and gets 409. Like a table lock during a MERGE, but on one row.
+- `version` (optimistic): the screen remembers the version it showed; if someone changed the request meanwhile the
+  action fails with 409 instead of silently overwriting. Like Delta Lake's optimistic concurrency on commit.
+- `base_version`: the proposal remembers which definition it was written against; if the definition moved on, the
+  proposal is stale. The same idea as a watermark check before applying an incremental batch.
+
+### Constraints as the last line of defence
+"No self-approval" is checked in the API *and* as a `CHECK (reviewer_id <> requester_id)`; "one pending request per
+object" is a partial unique index (`WHERE status = 'PENDING_APPROVAL'`). Even a buggy or bypassed API cannot break them.
+
+### Keep transactions short
+A materialized view refresh takes ~3 s at 50k objects. Inside the approval transaction it would hold row locks for 3 s
+and queue all approvals behind each other. So: commit the business change first, refresh afterwards (single-flight,
+merging requests). Same rule as in pipelines: do not hold locks while doing slow work.
+
+### SECURITY DEFINER, carefully
+A function that runs with its owner's rights lets the API do exactly one privileged thing (refresh the view) without
+owning it. Fix `search_path` and revoke `EXECUTE` from `PUBLIC`, or the function becomes a privilege-escalation hole.
+
+### 404 instead of 403 for things you may not see
+A Business User asking for someone else's request gets 404 — the same as for a request that does not exist — so IDs
+cannot be probed. Users who may see the request but not act on it get 403.

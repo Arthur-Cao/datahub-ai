@@ -1,4 +1,7 @@
-import type { CurrentUser, Overview, SearchParams, SearchResult, SyncRun, TableDetail } from "./types";
+import type {
+  ChangeRequest, CurrentUser, ObjectType, Overview, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun,
+  TableDetail,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
@@ -7,7 +10,7 @@ export class ApiError extends Error {
 }
 
 /** Same-origin requests only (the Vite proxy forwards /api), so the session cookie is sent automatically. */
-async function request<T>(method: "GET" | "POST", path: string,
+async function request<T>(method: "GET" | "POST" | "PATCH", path: string,
                           { params = {}, body }: { params?: Record<string, string | number | undefined>; body?: unknown } = {}): Promise<T> {
   const url = new URL(path, window.location.origin);
   for (const [key, value] of Object.entries(params)) {
@@ -44,4 +47,16 @@ export const api = {
   search: (p: SearchParams) => get<SearchResult>("/api/search", { ...p }),
   table: (fullName: string) => get<TableDetail>(`/api/tables/${encodeURIComponent(fullName)}`),
   syncRuns: (limit = 10) => get<{ items: SyncRun[] }>("/api/sync-runs", { limit }),
+
+  requests: (p: { scope: "mine" | "review" | "all"; status?: RequestStatus; page?: number }) =>
+    get<RequestList>("/api/change-requests", { ...p }),
+  request: (id: number) => get<ChangeRequest>(`/api/change-requests/${id}`),
+  createRequest: (body: { objectType: ObjectType; fullName: string; proposed: Record<string, string>;
+                          justification?: string; submit?: boolean }) =>
+    request<ChangeRequest>("POST", "/api/change-requests", { body }),
+  editRequest: (id: number, body: { version: number; proposed: Record<string, string>; justification?: string | null }) =>
+    request<ChangeRequest>("PATCH", `/api/change-requests/${id}`, { body }),
+  requestAction: (id: number, action: "submit" | "withdraw" | "approve" | "reject",
+                  body: { version: number; comment?: string }) =>
+    request<ChangeRequest>("POST", `/api/change-requests/${id}/${action}`, { body }),
 };

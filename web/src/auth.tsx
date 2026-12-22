@@ -22,6 +22,11 @@ export function useMe() {
   return useQuery({ queryKey: ME_KEY, queryFn: api.me, staleTime: 5 * 60_000 });
 }
 
+/** Whether the signed-in user's role has a permission (for showing buttons only; the API decides). */
+export function useCan(permission: string): boolean {
+  return useMe().data?.permissions.includes(permission) ?? false;
+}
+
 /** Only an app-internal path is a valid return target (prevents open redirects via ?next=). */
 export function safeNext(next: string | null): string {
   return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/\\") ? next : "/";

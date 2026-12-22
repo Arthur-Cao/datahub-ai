@@ -10,6 +10,7 @@ Usage (from the repository root):
     python -m datahub_ai reconcile [--show STATUS ...] [--json]
     python -m datahub_ai users load <users.csv> [--reset-passwords] [--insecure-fast-hash]
     python -m datahub_ai users set-password <username> [--password-stdin]
+    python -m datahub_ai change-requests load-sample <approval_requests.csv> [--json]
 
 `publish` is a dry run unless --apply is given. Only the [Simulated] mock provider exists:
 --apply writes to the local mock Unity Catalog and stands in for an approved change request
@@ -44,6 +45,7 @@ from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
 from datahub_ai.publishing import Publisher, PublishReport, append_run_log
 from datahub_ai.sync import SYNC_STATUSES, Syncer, SyncMode, entries_with_status, status_summary
+from datahub_ai.workflow import load_sample_requests
 
 DEFAULT_MOCK_SNAPSHOT = Path("local_data/mock_uc/unity_catalog.json")
 DEFAULT_RUN_LOG = Path("local_data/logs/publish_runs.jsonl")
@@ -215,6 +217,21 @@ def cmd_users_set_password(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_change_requests_load_sample(args: argparse.Namespace) -> int:
+    if not args.file.is_file():
+        raise ConfigError(f"file not found: {args.file}")
+    with connect(_db_settings()) as conn:
+        report = load_sample_requests(conn, args.file)
+    if args.json:
+        print(json.dumps({**report.to_dict(), "skippedRows": [{"request": r, "reason": why}
+                                                              for r, why in report.skipped]}, indent=2))
+        return 0
+    print(f"Sample change requests from {args.file.name}: {report.to_dict()}")
+    for request, reason in report.skipped:
+        print(f"  skipped {request}: {reason}")
+    return 0
+
+
 def cmd_definitions_import(args: argparse.Namespace) -> int:
     result = validate_dictionary(args.file, make_provider(args.mock_snapshot))
     with connect(_db_settings()) as conn:
@@ -317,6 +334,13 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("username")
     up.add_argument("--password-stdin", action="store_true", help="read the password from the first stdin line")
     up.set_defaults(func=cmd_users_set_password)
+
+    cr = sub.add_parser("change-requests", help="governance change requests").add_subparsers(
+        dest="change_requests_command", required=True)
+    cl = cr.add_parser("load-sample", help="load the open (DRAFT/PENDING_APPROVAL) sample requests")
+    cl.add_argument("file", type=Path)
+    cl.add_argument("--json", action="store_true", help="machine-readable output")
+    cl.set_defaults(func=cmd_change_requests_load_sample)
 
     d = sub.add_parser("definitions", help="governed business definitions (master data)").add_subparsers(
         dest="definitions_command", required=True)

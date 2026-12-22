@@ -282,3 +282,31 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   exactly one role); permissions in the database (harder to review than one typed map).
 - **Consequences:** checks are `requirePermission(...)` middleware plus, for data, the SQL filters of ADR-024.
   The UI receives the permission list only to hide buttons — the API enforces every rule.
+
+## ADR-029 Change-request workflow: state machine, locks and versions — Accepted (Phase 5b)
+- **Decision:** one request proposes the complete governed values of ONE table or column (`change_requests`,
+  migration 010). States: `DRAFT → PENDING_APPROVAL → APPROVED | REJECTED`, `DRAFT | PENDING_APPROVAL → WITHDRAWN`
+  (requests are never deleted), then `PUBLISHING → PUBLISHED | PUBLISH_FAILED` (5c). The rules are a pure function
+  (`api/src/workflow/stateMachine.ts`): permission errors (403) before state errors (409); users who may not see a
+  request get 404 for every action on it.
+- **Concurrency, in layers:**
+  1. every action is one transaction that locks the request row (`SELECT … FOR UPDATE`) — concurrent approvals run one
+     after another, the second sees `APPROVED` and gets 409 (tested with two reviewers at the same moment);
+  2. optimistic lock: the client sends the request `version` it saw; a stale screen gets 409 `VERSION_CONFLICT`;
+  3. `base_version`: the definition version the proposal was based on; submit and approve refuse (`STALE_REQUEST`) if
+     the definition changed meanwhile (approve also locks the definition row); editing a draft re-bases it;
+  4. a partial unique index allows only one `PENDING_APPROVAL` request per object (`ALREADY_PENDING`).
+- **Separation of duties** in the API (`SELF_REVIEW`) **and** the database (`CHECK reviewer_id <> requester_id`).
+  A requester may only propose changes to objects they can fully see (no RESTRICTED columns for Business Users).
+- **Approval** writes the governed definition (`version + 1`, `source = 'UI'`, `last_change_request_id`), the status,
+  an immutable `approval_history` row and an `audit_logs` row with before/after values — in one transaction.
+- **Search view refresh after commit, not inside the transaction:** a refresh takes 2.5–2.9 s at 50,000 objects
+  (measured); inside the approval transaction it would hold the locks that long and serialise all approvals. A
+  `SECURITY DEFINER` function lets the API refresh without owning the view; an in-process single-flight refresher
+  merges concurrent requests. Search and table detail show an approval after the refresh (instant on the demo data).
+- **Alternatives:** one table with many rows per field change (harder to review as a unit); approval by any of several
+  reviewers in parallel (needs quorum logic, not required); refresh inside the transaction (simplest, but measured too
+  slow at scale); triggers maintaining a serving table incrementally (more moving parts).
+- **Consequences:** `definitions import` (bootstrap) still writes without approval and makes pending requests stale,
+  which the workflow then reports. If the API stops between commit and refresh, the view is updated by the next
+  approval, sync or import.

@@ -4,14 +4,36 @@ _Last updated: 2026-12-22_
 
 ## Current phase
 
-**Phase 5 — Governance workflow.** Split agreed with the developer: **5a** sign-in + roles (implemented, awaiting
-review and commit), **5b** change requests + approval + audit, **5c** publishing approved definitions (Python batch job).
-Phase 5 acceptance criteria (unauthorised approval impossible, concurrent approvals safe, full audit trail) are
-addressed in 5b/5c.
+**Phase 5 — Governance workflow.** Split agreed with the developer: **5a** sign-in + roles (committed `ee6e20a`),
+**5b** change requests + approval + audit (implemented, awaiting review and commit), **5c** publishing approved
+definitions (Python batch job, next). Acceptance criteria met by 5b and tested: unauthorised approval impossible
+(Business User, Data Engineer, Administrator and the requester all refused, also by a database CHECK); concurrent
+approvals safe (two reviewers at the same moment → exactly one 200 and one 409, definition version +1 once); full
+audit trail (every create/submit/withdraw/approve/reject audited with actor, approvals with before/after values;
+history and audit append-only). 5c extends the trail to publishing.
 
 ## Completed
 
-### Phase 5a (2026-12-22, not yet committed)
+### Phase 5b (2026-12-22, not yet committed)
+- **[Implemented]** Migration `010_workflow`: `change_requests` (base/current/proposed values, optimistic `version`,
+  CHECKs for no self-review and consistent states, one pending request per object), immutable `approval_history`,
+  `last_change_request_id` on definitions, `refresh_catalog_search()` SECURITY DEFINER function, narrow grants
+  (ADR-029).
+- **[Implemented]** API: `GET/POST /api/change-requests`, `GET/PATCH /api/change-requests/:id`,
+  `POST …/:id/submit|withdraw|approve|reject`, `GET /api/audit-logs`; pure state machine; every action one transaction
+  with row lock + version check; approval writes the governed definition; stale proposals refused; search view
+  refreshed after commit by a single-flight background refresher (2.5–2.9 s per refresh measured at 50k objects).
+- **[Implemented]** UI: "Propose change" on table and column rows (not for hidden RESTRICTED columns), proposal form
+  (table sensitivity locked, ADR-008), Requests page (my requests / review queue / all), request detail with field
+  diff, approve / reject (reason required) / edit / submit / withdraw, conflict messages, history timeline.
+- **[Implemented]** CLI `change-requests load-sample`: 30 of the 32 open sample requests loaded into the local database
+  (2 skipped: a Business User proposing a change to a RESTRICTED column — the synthetic generator does not apply that rule).
+- Tests (run 2026-12-22, sequentially): Python **272 passed** (4 new: loader, one-pending index, CHECK constraints,
+  history immutability); API **134 passed** (71 new: 43 state-machine cases, 28 workflow integration tests incl.
+  concurrent approvals and submits, stale proposals, visibility, masking, undocumented objects, audit endpoint, grants);
+  web **32 passed** (10 new); `tsc --noEmit` clean; `vite build` OK (102 kB gzipped JS); `npm audit` 0 vulnerabilities.
+
+### Phase 5a (committed `ee6e20a`, 2026-12-22)
 - **[Implemented]** Migration `009_auth`: `users` (scrypt hash, one role, lockout state), `user_sessions` (SHA-256 of
   the token only), append-only `audit_logs` (triggers block UPDATE/DELETE/TRUNCATE), `datahub_workflow` group with
   column-level grants and no DELETE (ADR-023 update, ADR-026).
@@ -165,6 +187,12 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
   only), so many usernames can be tried slowly from one address. Account lockout can be abused to lock out a known user
   for 15 minutes (accepted trade-off for a local demo).
 - Users are managed only through the CLI (no admin UI); one role per user; explicit per-user grants are planned.
+- Approved definitions are not yet published to Unity Catalog from the workflow (5c); until then they show as
+  `DRIFTED`/`NOT_PUBLISHED`. Excel upload into change requests is planned (proposals are made in the UI).
+- After an approval, search and table detail show the change only when the background view refresh has finished
+  (instant on the demo data, ~3 s at 50,000 objects); a full refresh per approval will not scale to very large catalogs.
+- Table sensitivity is not recomputed when a column's sensitivity changes (ADR-008 is applied at import time only).
+- The synthetic `approval_requests.csv` contains 2 open requests that break the RESTRICTED rule; the loader skips them.
 - The session cookie is not `Secure` in local development (plain HTTP on 127.0.0.1); set `SESSION_COOKIE_SECURE=true`
   behind HTTPS (Phase 9).
 - The audit log's append-only triggers stop accidental or application changes; a database superuser could still
@@ -188,9 +216,7 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Developer review, demo and commit of Phase 5a.
-2. Phase 5b — change requests (`DRAFT → PENDING_APPROVAL → APPROVED/REJECTED`), approval queue, optimistic concurrency
-   (`version` + `base_version`, row locks), approval writes the governed definition, approval history and audit.
-3. Phase 5c — `publish-approved` batch job (`FOR UPDATE SKIP LOCKED`, `metadata_publish_jobs`, retry), retire
-   `publish --apply` from Excel.
-4. Optional, any time: run capability checks C1–C10 and record the results.
+1. Developer review, demo and commit of Phase 5b.
+2. Phase 5c — `publish-approved` batch job (`FOR UPDATE SKIP LOCKED`, `metadata_publish_jobs`, retry), retire
+   `publish --apply` from Excel; then the Phase 5 completion report.
+3. Optional, any time: run capability checks C1–C10 and record the results.

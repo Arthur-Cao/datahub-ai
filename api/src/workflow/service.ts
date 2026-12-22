@@ -1,0 +1,358 @@
+/**
+ * Change requests in PostgreSQL (ADR-029). Every action is ONE transaction that:
+ *   1. locks the request row (SELECT ... FOR UPDATE), so concurrent actions on it run one after another;
+ *   2. checks permission and state (stateMachine.decide) and the client's `version` (optimistic lock);
+ *   3. writes the change, an approval_history row and an audit_logs row -- all or nothing.
+ * Approval also locks the governed definition and refuses if it changed since the request was based on it.
+ */
+import type { DatabaseError } from "pg";
+import type { Database, Queryable } from "../db.js";
+import { HttpError } from "../errors.js";
+import { audit } from "../auth/service.js";
+import { type AuthUser, can, viewerFor } from "../viewer.js";
+import { type Action, allowedActions, decide, type RequestStatus } from "./stateMachine.js";
+import { type CurrentValues, type GovernedValues, normalizeProposal } from "./values.js";
+
+export type ObjectType = "TABLE" | "COLUMN";
+
+interface ObjectRow {
+  catalog_name: string; schema_name: string; table_name: string; column_name: string | null; sync_status: string;
+  definition_version: number | null; business_name: string | null; business_definition: string | null;
+  data_domain: string | null; data_owner: string | null; sensitivity: string | null;
+}
+
+const OBJECT_SQL: Record<ObjectType, string> = {
+  TABLE: `SELECT catalog_name, schema_name, table_name, NULL::text AS column_name, sync_status, definition_version,
+                 business_name, business_definition, data_domain, data_owner, sensitivity
+            FROM catalog_table_entries WHERE full_name = $1`,
+  COLUMN: `SELECT catalog_name, schema_name, table_name, column_name, sync_status, definition_version,
+                  business_name, business_definition, NULL::text AS data_domain, NULL::text AS data_owner, sensitivity
+             FROM catalog_column_entries WHERE full_name = $1`,
+};
+const DEFINITIONS_TABLE: Record<ObjectType, string> = { TABLE: "table_definitions", COLUMN: "column_definitions" };
+
+async function loadObject(tx: Queryable, type: ObjectType, fullName: string): Promise<ObjectRow> {
+  const { rows: [obj] } = await tx.query<ObjectRow>(OBJECT_SQL[type], [fullName]);
+  if (!obj) throw new HttpError(404, "NOT_FOUND", `${type.toLowerCase()} ${fullName} not found`);
+  if (obj.sync_status === "ORPHANED") {
+    throw new HttpError(409, "OBJECT_NOT_IN_UC", `${fullName} no longer exists in Unity Catalog`);
+  }
+  return obj;
+}
+
+function currentValues(type: ObjectType, o: ObjectRow): CurrentValues {
+  if (o.definition_version === null) return null;
+  const base = { businessName: o.business_name!, businessDefinition: o.business_definition!, sensitivity: o.sensitivity! };
+  return type === "TABLE" ? { ...base, dataDomain: o.data_domain!, dataOwner: o.data_owner! } : base;
+}
+
+/** A user may only propose changes to objects they can fully see (ADR-028). */
+function assertCanSee(actor: AuthUser, type: ObjectType, o: ObjectRow): void {
+  if (type === "COLUMN" && o.sensitivity === "RESTRICTED" && !viewerFor(actor.role).canSeeRestricted) {
+    throw new HttpError(403, "RESTRICTED_OBJECT", "you cannot propose changes to a column whose definition is hidden for your role");
+  }
+}
+
+interface RequestRow {
+  request_id: string; object_type: ObjectType; full_name: string; base_version: number | null;
+  current_values: CurrentValues; proposed_values: GovernedValues; justification: string | null;
+  status: RequestStatus; requester_id: string; reviewer_id: string | null; review_comment: string | null;
+  external_ref: string | null; version: number; created_at: Date; updated_at: Date; submitted_at: Date | null;
+  reviewed_at: Date | null;
+}
+
+async function lockRequest(tx: Queryable, id: number): Promise<RequestRow> {
+  const { rows: [r] } = await tx.query<RequestRow>("SELECT * FROM change_requests WHERE request_id = $1 FOR UPDATE", [id]);
+  if (!r) throw new HttpError(404, "NOT_FOUND", `change request ${id} not found`);
+  return r;
+}
+
+function check(action: Action, r: RequestRow, actor: AuthUser, version: number): RequestStatus {
+  // Same answer as GET for someone who may not see the request: it does not exist for them.
+  if (r.requester_id !== actor.userId && !mayReadAll(actor)) {
+    throw new HttpError(404, "NOT_FOUND", `change request ${r.request_id} not found`);
+  }
+  const d = decide(action, { status: r.status, requesterId: r.requester_id }, actor);
+  if (!d.ok) throw new HttpError(d.status, d.code, d.message);
+  if (r.version !== version) {
+    throw new HttpError(409, "VERSION_CONFLICT", "the request was changed in the meantime; reload it and try again");
+  }
+  return d.to;
+}
+
+async function history(tx: Queryable, id: number, from: RequestStatus | null, to: RequestStatus, actor: string | null,
+                       comment: string | null = null): Promise<void> {
+  await tx.query("INSERT INTO approval_history (request_id, from_status, to_status, actor_user_id, comment) " +
+                 "VALUES ($1, $2, $3, $4, $5)", [id, from, to, actor, comment]);
+}
+
+const entity = (id: number) => ({ type: "CHANGE_REQUEST", id: String(id) });
+
+/** Map constraint violations that mean "someone else got there first" to 409s. */
+function conflict(e: unknown): never {
+  const err = e as Partial<DatabaseError>;
+  if (err.code === "23505" && err.constraint === "change_requests_one_pending_uidx") {
+    throw new HttpError(409, "ALREADY_PENDING", "another request for this object is already waiting for approval");
+  }
+  if (err.code === "23505" && /_definitions_full_name_key$/.test(err.constraint ?? "")) {
+    throw new HttpError(409, "STALE_REQUEST", "the definition was created in the meantime; the requester must edit the request");
+  }
+  throw e;
+}
+
+async function definitionVersion(tx: Queryable, type: ObjectType, fullName: string, lock: boolean): Promise<number | null> {
+  const { rows: [d] } = await tx.query<{ version: number }>(
+    `SELECT version FROM ${DEFINITIONS_TABLE[type]} WHERE full_name = $1${lock ? " FOR UPDATE" : ""}`, [fullName]);
+  return d?.version ?? null;
+}
+
+async function submitLocked(tx: Queryable, r: RequestRow, actor: AuthUser): Promise<void> {
+  const id = Number(r.request_id);
+  if (await definitionVersion(tx, r.object_type, r.full_name, false) !== r.base_version) {
+    throw new HttpError(409, "STALE_REQUEST", "the definition changed since this request was drafted; edit the draft to update it");
+  }
+  try {
+    await tx.query("UPDATE change_requests SET status = 'PENDING_APPROVAL', submitted_at = now(), updated_at = now(), " +
+                   "version = version + 1 WHERE request_id = $1", [id]);
+  } catch (e) {
+    conflict(e);
+  }
+  await history(tx, id, r.status, "PENDING_APPROVAL", actor.userId);
+  await audit(tx, "CHANGE_REQUEST_SUBMITTED", actor.userId, entity(id), { fullName: r.full_name });
+}
+
+export interface CreateInput {
+  objectType: ObjectType; fullName: string; proposed: unknown; justification?: string; submit?: boolean;
+}
+
+export async function createRequest(db: Database, actor: AuthUser, input: CreateInput): Promise<number> {
+  return db.transaction(async (tx) => {
+    const obj = await loadObject(tx, input.objectType, input.fullName);
+    assertCanSee(actor, input.objectType, obj);
+    const current = currentValues(input.objectType, obj);
+    const proposed = normalizeProposal(input.objectType, input.proposed, current);
+    const { rows: [created] } = await tx.query<RequestRow>(
+      `INSERT INTO change_requests (object_type, full_name, base_version, current_values, proposed_values,
+                                    justification, requester_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [input.objectType, input.fullName, obj.definition_version, JSON.stringify(current), JSON.stringify(proposed),
+       input.justification ?? null, actor.userId]);
+    const id = Number(created!.request_id);
+    await history(tx, id, null, "DRAFT", actor.userId);
+    await audit(tx, "CHANGE_REQUEST_CREATED", actor.userId, entity(id),
+                { fullName: input.fullName, objectType: input.objectType });
+    if (input.submit) await submitLocked(tx, created!, actor);
+    return id;
+  });
+}
+
+/** Edit a draft. The draft is re-based on the current definition, so a stale draft can be fixed by editing it. */
+export async function editRequest(db: Database, actor: AuthUser, id: number, version: number,
+                                  change: { proposed?: unknown; justification?: string | null }): Promise<void> {
+  await db.transaction(async (tx) => {
+    const r = await lockRequest(tx, id);
+    check("edit", r, actor, version);
+    const obj = await loadObject(tx, r.object_type, r.full_name);
+    assertCanSee(actor, r.object_type, obj);
+    const current = currentValues(r.object_type, obj);
+    const proposed = normalizeProposal(r.object_type, change.proposed ?? r.proposed_values, current);
+    await tx.query(
+      `UPDATE change_requests SET base_version = $2, current_values = $3, proposed_values = $4, justification = $5,
+              version = version + 1, updated_at = now() WHERE request_id = $1`,
+      [id, obj.definition_version, JSON.stringify(current), JSON.stringify(proposed),
+       change.justification === undefined ? r.justification : change.justification]);
+    await audit(tx, "CHANGE_REQUEST_EDITED", actor.userId, entity(id), { fullName: r.full_name });
+  });
+}
+
+export async function submitRequest(db: Database, actor: AuthUser, id: number, version: number): Promise<void> {
+  await db.transaction(async (tx) => {
+    const r = await lockRequest(tx, id);
+    check("submit", r, actor, version);
+    await submitLocked(tx, r, actor);
+  });
+}
+
+export async function withdrawRequest(db: Database, actor: AuthUser, id: number, version: number): Promise<void> {
+  await db.transaction(async (tx) => {
+    const r = await lockRequest(tx, id);
+    check("withdraw", r, actor, version);
+    await tx.query("UPDATE change_requests SET status = 'WITHDRAWN', version = version + 1, updated_at = now() " +
+                   "WHERE request_id = $1", [id]);
+    await history(tx, id, r.status, "WITHDRAWN", actor.userId);
+    await audit(tx, "CHANGE_REQUEST_WITHDRAWN", actor.userId, entity(id), { fullName: r.full_name });
+  });
+}
+
+export async function rejectRequest(db: Database, actor: AuthUser, id: number, version: number,
+                                    comment: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const r = await lockRequest(tx, id);
+    check("reject", r, actor, version);
+    await tx.query(
+      `UPDATE change_requests SET status = 'REJECTED', reviewer_id = $2, review_comment = $3, reviewed_at = now(),
+              version = version + 1, updated_at = now() WHERE request_id = $1`, [id, actor.userId, comment]);
+    await history(tx, id, r.status, "REJECTED", actor.userId, comment);
+    await audit(tx, "CHANGE_REQUEST_REJECTED", actor.userId, entity(id), { fullName: r.full_name, comment });
+  });
+}
+
+/**
+ * Approve: the proposal becomes the governed definition, in the same transaction as the status change.
+ * The definition row is locked and must still have the version the request was based on.
+ */
+export async function approveRequest(db: Database, actor: AuthUser, id: number, version: number,
+                                     comment: string | null): Promise<{ definitionVersion: number }> {
+  return db.transaction(async (tx) => {
+    const r = await lockRequest(tx, id);
+    check("approve", r, actor, version);
+    const table = DEFINITIONS_TABLE[r.object_type];
+    const currentVersion = await definitionVersion(tx, r.object_type, r.full_name, true);
+    if (currentVersion !== r.base_version) {
+      throw new HttpError(409, "STALE_REQUEST",
+        "the definition changed after this request was submitted; reject it so the requester can propose again");
+    }
+    const p = r.proposed_values;
+    let newVersion: number;
+    try {
+      if (currentVersion === null) {
+        const obj = await loadObject(tx, r.object_type, r.full_name);
+        const res = r.object_type === "TABLE"
+          ? await tx.query<{ version: number }>(
+            `INSERT INTO table_definitions (full_name, catalog_name, schema_name, table_name, business_name,
+               business_definition, data_domain, data_owner, sensitivity, source, last_change_request_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'UI', $10) RETURNING version`,
+            [r.full_name, obj.catalog_name, obj.schema_name, obj.table_name, p.businessName, p.businessDefinition,
+             p.dataDomain, p.dataOwner, p.sensitivity, id])
+          : await tx.query<{ version: number }>(
+            `INSERT INTO column_definitions (full_name, catalog_name, schema_name, table_name, column_name,
+               business_name, business_definition, sensitivity, source, last_change_request_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'UI', $9) RETURNING version`,
+            [r.full_name, obj.catalog_name, obj.schema_name, obj.table_name, obj.column_name, p.businessName,
+             p.businessDefinition, p.sensitivity, id]);
+        newVersion = res.rows[0]!.version;
+      } else {
+        const res = r.object_type === "TABLE"
+          ? await tx.query<{ version: number }>(
+            `UPDATE ${table} SET business_name = $2, business_definition = $3, data_domain = $4, data_owner = $5,
+                    sensitivity = $6, source = 'UI', version = version + 1, updated_at = now(),
+                    last_change_request_id = $7
+              WHERE full_name = $1 RETURNING version`,
+            [r.full_name, p.businessName, p.businessDefinition, p.dataDomain, p.dataOwner, p.sensitivity, id])
+          : await tx.query<{ version: number }>(
+            `UPDATE ${table} SET business_name = $2, business_definition = $3, sensitivity = $4, source = 'UI',
+                    version = version + 1, updated_at = now(), last_change_request_id = $5
+              WHERE full_name = $1 RETURNING version`,
+            [r.full_name, p.businessName, p.businessDefinition, p.sensitivity, id]);
+        newVersion = res.rows[0]!.version;
+      }
+    } catch (e) {
+      conflict(e);
+    }
+    await tx.query(
+      `UPDATE change_requests SET status = 'APPROVED', reviewer_id = $2, review_comment = $3, reviewed_at = now(),
+              version = version + 1, updated_at = now() WHERE request_id = $1`, [id, actor.userId, comment]);
+    await history(tx, id, r.status, "APPROVED", actor.userId, comment);
+    await audit(tx, "CHANGE_REQUEST_APPROVED", actor.userId, entity(id), {
+      fullName: r.full_name, objectType: r.object_type, before: r.current_values, after: p,
+      definitionVersion: newVersion, comment,
+    });
+    return { definitionVersion: newVersion };
+  });
+}
+
+// ---------------------------------------------------------------- reads
+
+export interface RequestView {
+  requestId: number; objectType: ObjectType; fullName: string; status: RequestStatus; version: number;
+  baseVersion: number | null; currentValues: CurrentValues; proposedValues: GovernedValues;
+  definitionRestricted: boolean; justification: string | null; requester: string; requesterId: string;
+  reviewer: string | null; reviewComment: string | null; externalRef: string | null; createdAt: Date;
+  submittedAt: Date | null; reviewedAt: Date | null; allowedActions: Action[];
+  history: Array<{ fromStatus: string | null; toStatus: string; actor: string | null; comment: string | null;
+                   occurredAt: Date }>;
+}
+
+const mayReadAll = (actor: AuthUser) => can(actor.role, "change-request:review") || can(actor.role, "audit:read");
+
+/** Hide RESTRICTED column definitions from roles that may not read them (ADR-009), except the requester's own text. */
+function mask(r: RequestRow, actor: AuthUser): Pick<RequestView, "currentValues" | "proposedValues" | "definitionRestricted"> {
+  const hidden = r.object_type === "COLUMN" && !viewerFor(actor.role).canSeeRestricted
+    && (r.current_values?.sensitivity === "RESTRICTED"
+        || (r.proposed_values.sensitivity === "RESTRICTED" && r.requester_id !== actor.userId));
+  if (!hidden) return { currentValues: r.current_values, proposedValues: r.proposed_values, definitionRestricted: false };
+  const strip = <T extends { businessDefinition: string } | null>(v: T) => (v ? { ...v, businessDefinition: null } : v);
+  return { currentValues: strip(r.current_values) as CurrentValues, proposedValues: strip(r.proposed_values) as unknown as GovernedValues,
+           definitionRestricted: true };
+}
+
+export async function getRequest(db: Queryable, actor: AuthUser, id: number): Promise<RequestView> {
+  const { rows: [r] } = await db.query<RequestRow & { requester: string; reviewer: string | null }>(
+    `SELECT r.*, ru.username AS requester, rv.username AS reviewer
+       FROM change_requests r JOIN users ru ON ru.user_id = r.requester_id
+       LEFT JOIN users rv ON rv.user_id = r.reviewer_id
+      WHERE r.request_id = $1`, [id]);
+  // Not the requester and not a reviewer/auditor: answer as if it did not exist.
+  if (!r || (r.requester_id !== actor.userId && !mayReadAll(actor))) {
+    throw new HttpError(404, "NOT_FOUND", `change request ${id} not found`);
+  }
+  const { rows: hist } = await db.query<RequestView["history"][number]>(
+    `SELECT h.from_status AS "fromStatus", h.to_status AS "toStatus", u.username AS actor, h.comment,
+            h.occurred_at AS "occurredAt"
+       FROM approval_history h LEFT JOIN users u ON u.user_id = h.actor_user_id
+      WHERE h.request_id = $1 ORDER BY h.history_id`, [id]);
+  return {
+    requestId: Number(r.request_id), objectType: r.object_type, fullName: r.full_name, status: r.status,
+    version: r.version, baseVersion: r.base_version, ...mask(r, actor), justification: r.justification,
+    requester: r.requester, requesterId: r.requester_id, reviewer: r.reviewer, reviewComment: r.review_comment,
+    externalRef: r.external_ref, createdAt: r.created_at, submittedAt: r.submitted_at, reviewedAt: r.reviewed_at,
+    allowedActions: allowedActions({ status: r.status, requesterId: r.requester_id }, actor), history: hist,
+  };
+}
+
+export type ListScope = "mine" | "review" | "all";
+
+export interface RequestSummary {
+  requestId: number; objectType: ObjectType; fullName: string; status: RequestStatus; version: number;
+  requester: string; reviewer: string | null; createdAt: Date; submittedAt: Date | null; reviewedAt: Date | null;
+}
+
+export async function listRequests(db: Queryable, actor: AuthUser,
+                                   p: { scope: ListScope; status?: RequestStatus; page: number; pageSize: number }) {
+  if (p.scope === "review" && !can(actor.role, "change-request:review")) {
+    throw new HttpError(403, "FORBIDDEN", "only a Data Governance Officer can see the review queue");
+  }
+  if (p.scope === "all" && !mayReadAll(actor)) throw new HttpError(403, "FORBIDDEN", "your role cannot list all requests");
+  const values: unknown[] = [];
+  const add = (v: unknown) => { values.push(v); return `$${values.length}`; };
+  const where: string[] = [];
+  if (p.scope === "mine") where.push(`r.requester_id = ${add(actor.userId)}`);
+  const status = p.status ?? (p.scope === "review" ? "PENDING_APPROVAL" : undefined);
+  if (status) where.push(`r.status = ${add(status)}`);
+  const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  // The review queue is first-in, first-out; other lists show the newest first.
+  const order = p.scope === "review" ? "r.submitted_at ASC NULLS LAST, r.request_id"
+                                     : "coalesce(r.submitted_at, r.created_at) DESC, r.request_id DESC";
+  const countValues = [...values];
+  const page = await db.query<RequestSummary>(
+    `SELECT r.request_id::float8 AS "requestId", r.object_type AS "objectType", r.full_name AS "fullName", r.status,
+            r.version, ru.username AS requester, rv.username AS reviewer, r.created_at AS "createdAt",
+            r.submitted_at AS "submittedAt", r.reviewed_at AS "reviewedAt"
+       FROM change_requests r JOIN users ru ON ru.user_id = r.requester_id
+       LEFT JOIN users rv ON rv.user_id = r.reviewer_id
+       ${whereSql} ORDER BY ${order} LIMIT ${add(p.pageSize)} OFFSET ${add((p.page - 1) * p.pageSize)}`, values);
+  const count = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM change_requests r ${whereSql}`, countValues);
+  return { items: page.rows, total: count.rows[0]?.n ?? 0, page: p.page, pageSize: p.pageSize };
+}
+
+export async function listAudit(db: Queryable, p: { entityType?: string; entityId?: string; action?: string; limit: number }) {
+  const { rows } = await db.query(
+    `SELECT a.audit_id::float8 AS "auditId", a.occurred_at AS "occurredAt", a.action, a.entity_type AS "entityType",
+            a.entity_id AS "entityId", a.details, u.username AS actor
+       FROM audit_logs a LEFT JOIN users u ON u.user_id = a.actor_user_id
+      WHERE ($1::text IS NULL OR a.entity_type = $1) AND ($2::text IS NULL OR a.entity_id = $2)
+        AND ($3::text IS NULL OR a.action = $3)
+      ORDER BY a.audit_id DESC LIMIT $4`,
+    [p.entityType ?? null, p.entityId ?? null, p.action ?? null, p.limit]);
+  return rows;
+}
