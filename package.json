@@ -1,17 +1,25 @@
 {
   "name": "datahub-ai",
   "private": true,
-  "description": "DataHub AI - Node.js workspaces (API now, web frontend in Phase 4b)",
+  "description": "DataHub AI - Node.js workspaces: REST API and web frontend",
   "workspaces": [
-    "api"
+    "api",
+    "web"
   ],
   "engines": {
     "node": ">=24"
   },
   "scripts": {
+    "dev": "concurrently -k -n api,web -c blue,green \"npm run dev -w api\" \"npm run dev -w web\"",
     "dev:api": "npm run dev -w api",
+    "dev:web": "npm run dev -w web",
     "test:api": "npm test -w api",
+    "test:web": "npm test -w web",
+    "build:web": "npm run build -w web",
     "typecheck": "npm run typecheck --workspaces",
     "bench": "npm run bench -w api"
+  },
+  "devDependencies": {
+    "concurrently": "10.1.0"
   }
 }

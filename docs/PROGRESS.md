@@ -4,12 +4,28 @@ _Last updated: 2026-12-21_
 
 ## Current phase
 
-**Phase 4 — Full-stack app: step 4a (backend) complete, awaiting developer demo/review; step 4b (React UI) not started.**
-Split agreed with the developer: 4a = search view + indexes, read-only Express API, API tests, benchmark; 4b = UI.
+**Phase 4 — Full-stack app: implementation complete, awaiting developer review and commit of step 4b.**
+Acceptance criteria met: API integration tests pass (35); search p95 < 300 ms locally (54 ms at 50,000 objects);
+the UI shows the catalog and details. Split agreed with the developer: 4a (backend, committed `c11f8e5`) and 4b (UI).
 
 ## Completed
 
-### Phase 4a (2026-12-22, not yet committed)
+### Phase 4b (2026-12-22, not yet committed)
+- **[Implemented]** `web/` (npm workspace): React 19 + React Router 8 + TanStack Query 5 + Tailwind 4 + Vite 8.
+  - Catalog: debounced search, filters (type, domain, schema, sensitivity, status), pagination, "10,000+" totals,
+    status and sensitivity badges, "Restricted — definition hidden" notes; all state in the URL (shareable, back button).
+  - Table detail: approved definition vs current UC comment when drifted/not published, metadata, columns with
+    per-column status, deep links to a column (`#col-<name>`).
+  - Overview: status cards per object type linking to the filtered catalog, last successful sync, failed-sync warning,
+    recent sync runs.
+  - Dev server on 127.0.0.1:5173 proxies `/api` (same origin, no CORS); `npm run dev` starts API + UI (`concurrently`).
+- New dependencies: `react`/`react-dom` 19.3.1, `react-router` 8.5.5, `@tanstack/react-query` 5.108.9; dev `vite` 8.4.5,
+  `@vitejs/plugin-react`, `tailwindcss`/`@tailwindcss/vite` 4.3.5, `vitest`, `jsdom`, Testing Library; root
+  `concurrently` 10.1.0 (`npm audit`: 0 vulnerabilities).
+- Tests: web **16 passed** (badges, pagination, catalog URL/filters/restricted/empty/error, table drift view and
+  404, overview, network failure); `tsc --noEmit` clean; `vite build` OK (97 kB gzipped JS).
+
+### Phase 4a (committed `c11f8e5`, 2026-12-22)
 - **[Implemented]** Migrations `006`–`008`: `catalog_search` materialized view (v2 after benchmarking), `pg_trgm`
   indexes, result-order B-tree, `datahub_readonly` group role (ADR-022, ADR-023, ADR-025).
 - **[Implemented]** Python: sync and definitions import refresh the view `CONCURRENTLY` in their transaction;
@@ -125,6 +141,8 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - Search totals above 10,000 are reported as "10,000+" and paging stops at result 10,000 (ADR-025).
 - The search view is refreshed only by sync and definitions import; a manual change to the base tables needs a refresh.
 - The Python and API test suites share `datahub_test` and must not run at the same time.
+- The UI is tested with component/page tests against a mocked API; browser end-to-end tests (Playwright) are Phase 9.
+- API response types are duplicated in `web/src/api/types.ts` (no shared package yet).
 - Generated Databricks SQL is verified by parsing (sqlglot), not by execution; capability checks C1–C10 are pending.
 - sqlglot cannot parse `CREATE CATALOG`; that statement is checked textually.
 - If Free Edition does not allow `CREATE CATALOG`, the fallback catalog name differs from `ecommerce_dev`, which the
@@ -140,6 +158,7 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Developer demo/review of Phase 4a (optionally commit it as a checkpoint).
-2. Phase 4b — React + Vite + Tailwind UI: catalog search/filter/pagination, table detail, overview.
+1. Developer review and commit of Phase 4b.
+2. Phase 5 — Governance workflow: authentication (hashed passwords, sessions), RBAC, change requests with a state
+   machine and concurrency control, approval → definitions → publish, audit trail; the API viewer comes from the session.
 3. Optional, any time: run capability checks C1–C10 and record the results.

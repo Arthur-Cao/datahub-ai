@@ -112,11 +112,13 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai reconcile [--show STATUS ...] [--json]
 .\.venv\Scripts\python -m datahub_ai db create-api-role      # read-only login for the API (POSTGRES_API_*)
 
-# Node.js API (npm workspaces at the repo root; API on http://127.0.0.1:3000)
+# Node.js workspaces at the repo root: api/ (http://127.0.0.1:3000) and web/ (http://127.0.0.1:5173)
 npm install
-npm run dev:api
+npm run dev                 # API + UI together (or dev:api / dev:web)
 npm run test:api            # needs the container; reseeds datahub_test via the Python CLI
+npm run test:web            # component/page tests with a mocked API
 npm run typecheck
+npm run build:web
 .\.venv\Scripts\python -m scripts.bench.seed_bench_db   # 50k objects in datahub_bench, then:
 npm run bench
 

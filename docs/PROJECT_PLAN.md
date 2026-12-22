@@ -77,10 +77,11 @@ Split into 4a (backend) and 4b (frontend) with a demo in between (agreed with th
 | 4a.3 | Express + TypeScript API: health, overview, search, table detail, sync runs | Done |
 | 4a.4 | API integration tests (Vitest + supertest, data seeded by the Python CLI) | Done — 35 passed |
 | 4a.5 | Benchmark at 50,000 objects, p95 < 300 ms | Done — p95 54 ms (first version 823 ms, fixed) |
-| 4b.1 | React + Vite + Tailwind app, API proxy, `npm run dev` for both | Not started |
-| 4b.2 | Catalog page: search, filters, pagination, status badges (URL-synced) | Not started |
-| 4b.3 | Table detail page (definition vs UC comment, columns) and overview page | Not started |
-| 4b.4 | Component tests; review and commit | Not started |
+| 4a.6 | Checkpoint commit | Done (`c11f8e5`) |
+| 4b.1 | React + Vite + Tailwind app, API proxy, `npm run dev` for both | Done |
+| 4b.2 | Catalog page: search, filters, pagination, status badges (URL-synced) | Done |
+| 4b.3 | Table detail page (definition vs UC comment, columns) and overview page | Done |
+| 4b.4 | Component/page tests (Vitest + Testing Library); review and commit | Tests done — 16 passed; commit waiting for approval |
 
 ## Milestones
 

@@ -1,9 +1,9 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 4a: synthetic data generators,
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 4: synthetic data generators,
 > the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator, the publisher, the
 > PostgreSQL schema (migrations), governed definitions, the UC structure sync, reconciliation and the read-only
-> catalog REST API are implemented; the React UI is Phase 4b;
+> catalog REST API and the React catalog UI are implemented;
 > the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
 > (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
@@ -73,7 +73,7 @@ flowchart LR
 | Sync pipeline **[Implemented]** on the **[Simulated]** provider | Python | `datahub_ai/sync/`: UC **structure** → `uc_*` tables; full + incremental (watermark with overlap), SHA-256 content hashes, soft delete/restore, mass-deletion guard, run log; never writes definitions or UC | `python -m datahub_ai sync` |
 | Reconciliation **[Implemented]** | SQL views + Python | `catalog_table_entries` / `catalog_column_entries` compare definitions with UC comments | `python -m datahub_ai reconcile` |
 | REST API — catalog **[Implemented, Phase 4a]**; workflow, auth, activity, recommendations, assistant **[Planned]** | TypeScript (Express 5, `pg`, zod, helmet) | `api/`: read-only `GET /api/health`, `/api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; connects as the read-only role (ADR-023); permission filter in SQL with a server-side viewer (ADR-024); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
-| Frontend **[Planned, Phase 4+]** | TypeScript (React) | Catalog UI, upload, approvals, dashboard, assistant chat | Static SPA (Vite) |
+| Frontend — catalog **[Implemented, Phase 4b]**; upload, approvals, assistant **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
 | Recommendation engine **[Planned, Phase 7]** | Python (Pandas/NumPy/scikit-learn) | Compute recommendations, write `recommendation_results` | Batch job |
 | Embedding + RAG **[Planned, Phase 8]** | Python (batch embeddings) + TypeScript (query path) | Build chunks, embed, store in pgvector, retrieve, generate answers | Batch + API |
 

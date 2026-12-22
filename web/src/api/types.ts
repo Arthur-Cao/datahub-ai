@@ -1,0 +1,69 @@
+/** Response shapes of the DataHub REST API (mirrors api/src/queries/catalog.ts). */
+
+export const OBJECT_TYPES = ["TABLE", "COLUMN"] as const;
+export const SENSITIVITIES = ["PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED"] as const;
+export const SYNC_STATUSES = ["IN_SYNC", "NOT_PUBLISHED", "DRIFTED", "UNDOCUMENTED", "ORPHANED"] as const;
+
+export type ObjectType = (typeof OBJECT_TYPES)[number];
+export type Sensitivity = (typeof SENSITIVITIES)[number];
+export type SyncStatus = (typeof SYNC_STATUSES)[number];
+
+export interface SearchItem {
+  objectType: ObjectType;
+  fullName: string;
+  catalogName: string;
+  schemaName: string;
+  tableName: string;
+  columnName: string | null;
+  dataType: string | null;
+  businessName: string | null;
+  businessDefinition: string | null;
+  definitionRestricted: boolean;
+  dataDomain: string | null;
+  dataOwner: string | null;
+  sensitivity: Sensitivity | null;
+  syncStatus: SyncStatus;
+}
+
+export interface SearchResult {
+  items: SearchItem[];
+  total: number;
+  totalCapped: boolean;
+  page: number;
+  pageSize: number;
+}
+
+export interface SearchParams {
+  q?: string;
+  type?: ObjectType;
+  domain?: string;
+  schema?: string;
+  sensitivity?: Sensitivity;
+  status?: SyncStatus;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface TableDetail {
+  table: SearchItem & { tableType: string | null; ucComment: string | null; ucLastAltered: string | null;
+                        definitionVersion: number | null };
+  columns: Array<SearchItem & { ordinalPosition: number | null; ucComment: string | null;
+                                definitionVersion: number | null }>;
+}
+
+export interface SyncRun {
+  runId: number;
+  mode: string;
+  status: string;
+  startedAt: string;
+  finishedAt: string | null;
+  counts: Record<string, number>;
+  message: string | null;
+}
+
+export interface Overview {
+  counts: Record<ObjectType, Record<SyncStatus, number>>;
+  facets: { domains: string[]; schemas: Array<{ catalogName: string; schemaName: string }>; sensitivities: Sensitivity[] };
+  lastSync: SyncRun | null;
+  lastSuccessfulSync: SyncRun | null;
+}

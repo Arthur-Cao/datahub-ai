@@ -18,7 +18,7 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 1 | Unity Catalog setup (Databricks SQL, mock provider) | Complete — mock provider is Simulated; Databricks checks pending |
 | 2 | Data dictionary ingestion, validation, publishing | Complete — publishing runs on the Simulated provider only |
 | 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | Complete — sync source is the Simulated provider |
-| 4 | React frontend + Node.js REST API, metadata browsing | **In progress** — read-only API and search done (p95 54 ms at 50k objects); UI next |
+| 4 | React frontend + Node.js REST API, metadata browsing | **In review** — read-only API, search (p95 54 ms at 50k objects) and catalog UI |
 | 5 | Authentication, approval workflow, audit | Planned |
 | 6 | User behaviour tracking | Planned |
 | 7 | Recommendation engine | Planned |
@@ -57,8 +57,7 @@ Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
 
 ## Getting started (Windows)
 
-Prerequisites: Git, Python 3.12+ (developed on 3.14), PowerShell, Docker Desktop (for PostgreSQL). Node.js is needed
-from Phase 4.
+Prerequisites: Git, Python 3.12+ (developed on 3.14), PowerShell, Docker Desktop (for PostgreSQL), Node.js 24+.
 
 ```powershell
 git clone <repository-url> DataHubAI
@@ -89,8 +88,15 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai definitions import sample_data\data_dictionary.xlsx
 .\.venv\Scripts\python -m datahub_ai reconcile                                     # definitions vs UC comments
 
-# Run all tests (database tests skip if PostgreSQL is not running)
+# Web app: read-only API role (POSTGRES_API_USER/PASSWORD in .env), then API + UI
+.\.venv\Scripts\python -m datahub_ai db create-api-role
+npm install
+npm run dev                                   # open http://127.0.0.1:5173
+
+# Run all tests (database tests skip if PostgreSQL is not running; run the suites one after another)
 .\.venv\Scripts\python -m pytest
+npm run test:api
+npm run test:web
 ```
 
 `publish --apply` writes only to the local **simulated** Unity Catalog and `definitions import` writes definitions
@@ -106,6 +112,8 @@ datahub_ai/db/            PostgreSQL settings, connections, migration runner
 datahub_ai/definitions/   Governed definitions (master business metadata) import
 datahub_ai/sync/          UC structure sync (watermark, hashes, soft delete, guard) and reconciliation
 datahub_ai/cli.py         python -m datahub_ai validate | publish | db | definitions | sync | reconcile
+api/                      Read-only catalog REST API (Express + TypeScript), tests, benchmark
+web/                      Catalog UI (React + Vite + Tailwind), component/page tests
 db/migrations/            Numbered SQL migrations (PostgreSQL 17 + pgvector)
 docker-compose.yml        Local PostgreSQL (loopback only)
 scripts/synthetic_data/   Synthetic data generators (catalog_spec.py is the single source of truth)

@@ -7,10 +7,10 @@ Answers describe what is **actually implemented**; planned features are labelled
 DataHub AI is a personal portfolio project: a metadata management and data governance platform inspired by
 Microsoft Purview. Business definitions are mastered in DataHub and published to Databricks Unity Catalog as
 comments; Unity Catalog stays authoritative for the table structure, which is synced into PostgreSQL and reconciled
-against the governed definitions to detect drift. It adds an approval workflow, personalised dataset
-recommendations and a RAG-based metadata assistant. All data is synthetic. *(Status: Phases 0–2 complete; Phase 3
-in review — PostgreSQL in Docker, migrations, governed definitions, an incremental sync and reconciliation, all
-running against a simulated, file-based Unity Catalog. No real Databricks integration yet.)*
+against the governed definitions to detect drift. A read-only Node.js API and a React UI serve catalog search.
+It will add an approval workflow, personalised dataset recommendations and a RAG-based metadata assistant. All data
+is synthetic. *(Status: Phases 0–3 complete; Phase 4 in review — read-only search API (p95 54 ms at 50,000 objects)
+and catalog UI. Unity Catalog is still simulated by a local file-based provider; no real Databricks integration yet.)*
 
 ## Phase 0 questions
 
@@ -138,12 +138,45 @@ checksum. All pending migrations run in one transaction — PostgreSQL DDL is tr
 leaves nothing behind; a test proves that. Editing a migration that was already applied is detected by the checksum
 and rejected: the rule is to add a new migration. Tests run against a separate test database, never the app database.
 
+## Phase 4 questions
+
+**Q21. How did you meet the search latency requirement, and how do you know?**
+I did not trust the 249-object demo data: I built a separate benchmark database with 50,000 synthetic objects and a
+script that measures end-to-end HTTP latency of the real API. The first version failed — p95 823 ms. `EXPLAIN ANALYZE`
+showed three causes: a `count(*) OVER ()` spilling to disk, a 15 MB disk sort for deep pages and a doubled `ILIKE`
+recheck. I fixed each in a new migration and in the query: a capped count in parallel, a B-tree on the sort order,
+pre-lowered columns with `LIKE`. Result: p95 54 ms, and 536 ms with index scans disabled, which shows the indexes matter.
+
+**Q22. Why a materialized view with trigram indexes rather than Elasticsearch?**
+At this scale PostgreSQL is enough and avoids a second system to run and keep in sync. The view is a denormalised
+serving table refreshed by the same jobs that change the data, inside their transactions. Trigram indexes support
+substring matching, which identifier searches need (`cust` → `customer_info`); full-text search would not.
+
+**Q23. How do you stop restricted metadata from leaking through search?**
+The rule is applied in the SQL, before ranking, counting and pagination: for a business user, restricted column
+definitions are returned as NULL and are not even searchable — the search uses a column that excludes them. Otherwise
+someone could discover the content by searching for a word and seeing a hit. The viewer is decided on the server; a test
+sends a fake role header and proves it is ignored.
+
+**Q24. What does least privilege look like in your API?**
+The API connects as a login role that belongs to a read-only group with `SELECT` on four views and nothing else; it
+cannot read base tables, write, or refresh the view. The role is created from `.env` by a CLI command, so no password
+lives in a migration. Tests from both Python and Node assert that writes fail with "permission denied".
+
+**Q25. How is the frontend structured, and how did you test it?**
+React with React Router and TanStack Query. The URL holds the search state, so results are shareable and the back button
+works; queries are cached by their parameters and the previous page stays visible while the next loads. The dev server
+proxies `/api`, so there is no CORS. Tests render whole pages with a mocked API and interact like a user (type, select,
+click), checking the URL, the request parameters and what is shown — including restricted notes and error states.
+
 ## Design decisions to be able to explain
 See [DECISIONS.md](DECISIONS.md): single spec (ADR-001), determinism (ADR-002), one API + batch jobs (ADR-003),
 PostgreSQL in Docker (ADR-004), provider abstraction (ADR-005), mock LLM (ADR-006), Databricks escaping (ADR-011),
 mock UC snapshot (ADR-012), sqlglot syntax checks (ADR-013), openpyxl reader (ADR-014), publisher semantics
 (ADR-015), column comment syntax (ADR-016), CLI as integration boundary with UTF-8 output (ADR-017), definitions
-mastered in DataHub (ADR-018), SQL migrations (ADR-019), sync design (ADR-020), local PostgreSQL setup (ADR-021).
+mastered in DataHub (ADR-018), SQL migrations (ADR-019), sync design (ADR-020), local PostgreSQL setup (ADR-021),
+search serving view (ADR-022), read-only API role (ADR-023), permission filtering in SQL (ADR-024), measured search
+performance (ADR-025).
 
 ## Engineering challenges and lessons learned
 - *Hidden non-determinism:* `.xlsx` files contain timestamps — reproducibility must be tested by hash, not assumed.
@@ -153,3 +186,5 @@ mastered in DataHub (ADR-018), SQL migrations (ADR-019), sync design (ADR-020), 
 - *Measure before optimising:* the first database test run took 4.5 minutes. Timing one connection showed `localhost`
   cost 2.1 s on Windows (IPv6 `::1` tried first, but the container listens on IPv4 only) versus 0.05 s for
   `127.0.0.1`; one config change brought the suite down to under a minute.
+- *Small test data hides performance problems:* search passed easily on 249 objects and failed at 50,000; a benchmark
+  database plus `EXPLAIN ANALYZE` turned a vague "it's slow" into three concrete fixes.

@@ -149,3 +149,55 @@ running. Real database tests catch what mocks cannot: constraint violations, tra
 ### Measure before optimising
 The first test run took 4.5 minutes. Timing a single connection showed `localhost` cost 2.1 s on Windows (IPv6 tried
 first) and `127.0.0.1` 0.05 s. One setting fixed it.
+
+## Phase 4
+
+### Materialized view as a serving table
+`catalog_search` is precomputed from the reconciliation views — like a Gold table built for one read pattern.
+`REFRESH MATERIALIZED VIEW CONCURRENTLY` rebuilds it without blocking readers (needs a unique index); running it inside
+the writer's transaction means the API sees new data exactly when it is committed.
+
+### Trigram indexes (`pg_trgm`)
+A trigram index splits text into 3-character pieces (`cus`, `ust`, `sto`, …), so `LIKE '%cust%'` can use an index —
+a normal B-tree cannot help with a leading `%`. Full-text search works on words and would not match `cust` inside
+`customer_info`.
+
+### Reading `EXPLAIN (ANALYZE, BUFFERS)`
+Look for `Seq Scan` vs `Bitmap Index Scan`, `Sort Method: external merge  Disk`, `temp read/written` (spill to disk),
+and `Rows Removed by Filter`. Same habit as reading the Spark UI for spills and skew. Here it showed a window count
+spilling to disk, a 15 MB disk sort and a double recheck — three different fixes.
+
+### Pagination and counts
+`OFFSET` reads and discards rows, so deep pages get slower; an index on the sort order keeps it cheap, and capping
+paging at 10,000 bounds the worst case. Exact counts of broad searches are expensive and rarely useful: count up to a
+cap and show "10,000+". Keyset pagination (`WHERE (type, name) > (last_type, last_name)`) suits infinite scroll.
+
+### Least privilege in the database
+The API logs in as a role that can only `SELECT` four views. Views run with their owner's rights, so the API never
+touches base tables. Even an SQL injection bug could not change metadata — defence in depth.
+
+### Permission filtering in the query, identity on the server
+RESTRICTED definitions are removed inside the SQL (before ranking and counting), not in the UI — hiding in the browser
+is not security. The viewer comes from the server (fixed until Phase 5), never from a header or parameter.
+
+### Express + TypeScript + zod
+Express routes stay thin: zod parses and validates query parameters (unknown or out-of-range values → 400), a query
+function talks to PostgreSQL with `$1` parameters, one error handler turns exceptions into a stable JSON shape without
+leaking internals. Express 5 forwards errors thrown in async handlers automatically.
+
+### React data fetching with TanStack Query
+`useQuery({ queryKey, queryFn })` caches responses by key, deduplicates requests and tracks loading/error state.
+`placeholderData: keepPreviousData` keeps the old page visible while the next one loads. The analogy: a cache in
+front of a slow source, keyed by the request parameters.
+
+### URL as state
+Search text, filters and page live in the URL (`useSearchParams`), so a result list can be bookmarked, shared and
+restored with the back button. Typing is debounced (300 ms) so the API is not called on every keystroke.
+
+### Dev proxy instead of CORS
+The browser talks only to Vite on :5173; Vite forwards `/api` to the API on :3000. Same origin means no CORS
+configuration and no cross-origin attack surface during development.
+
+### Testing layers
+API: integration tests against a real, seeded database (Vitest + supertest). UI: component/page tests in jsdom with a
+mocked `fetch` (Testing Library queries by role and label, like a user). Browser end-to-end tests come in Phase 9.
