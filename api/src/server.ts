@@ -1,16 +1,19 @@
 /** Start the API: `npm run dev:api` (watch mode) or `npm start -w api`. Binds to 127.0.0.1 by default. */
 import { createApp } from "./app.js";
+import { embedderFor } from "./assistant/embedder.js";
 import { loadConfig, loadDotEnv } from "./config.js";
 import { createDatabase } from "./db.js";
 
 loadDotEnv();
 const config = loadConfig();
 const db = createDatabase(config.db);
-const app = createApp({ db, auth: config.auth });
+const embedder = embedderFor(config.assistant.embeddingProvider, config.assistant.modelDir);
+const app = createApp({ db, auth: config.auth, embedder });
 
 const server = app.listen(config.api.port, config.api.host, () => {
   console.log(`DataHub API listening on http://${config.api.host}:${config.api.port} ` +
-              `(database ${config.db.user}@${config.db.host}:${config.db.port}/${config.db.database}, least privilege)`);
+              `(database ${config.db.user}@${config.db.host}:${config.db.port}/${config.db.database}, least privilege; ` +
+              `assistant embeddings: ${embedder.model})`);
 });
 
 function shutdown(signal: string): void {

@@ -456,3 +456,49 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Consequences:** answers are only as good as lexical matching (synonyms fail; "order amount" can rank
   `subtotal_amount` first). The mock answerer only quotes, so it cannot combine facts. Question text is not kept, so
   there is no query log to learn from (a deliberate trade-off).
+
+## ADR-034 Local embedding model (ONNX in Python and Node.js) and semantic recommendations — Accepted (Phase 8b)
+- **Decision:** add a real, free, offline sentence-embedding model as `EMBEDDING_PROVIDER=local`, keeping the mock as
+  the default, and use the same table embeddings for a semantic recommendation stage.
+  1. **Model:** `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0), ONNX export, pinned to revision `1110a24`;
+     384 dimensions, so `vector(384)` and the HNSW index stay as they are. English only (dataset F and the UI are
+     English); a multilingual model (~470 MB) was rejected for size and speed on a 2-core laptop.
+  2. **Files, not a hub client:** `rag model download` fetches three files from the pinned revision over HTTPS,
+     verifies size and SHA-256 before keeping them (a tampered or truncated file is deleted), into the git-ignored
+     `models/`. Both runtimes verify the checksums again before loading. No network at run time, no account.
+  3. **Two runtimes, one model:** Python (`onnxruntime` + `tokenizers`) embeds chunks in the batch job; the API embeds
+     questions in process with `onnxruntime-node` + `@huggingface/tokenizers` (no Python sidecar service). Pipeline as
+     in the model's sentence-transformers config: WordPiece (max 256 tokens), mean pooling over real tokens, L2
+     normalisation — about 30 lines instead of `fastembed` (27 extra packages) or `transformers.js` (bundles an image
+     library). The runtimes are not bit-identical, so a shared fixture is compared with a tolerance (measured max
+     difference 7e-8, limited by the fixture's rounding; tests allow 1e-5). The API session uses **one thread**
+     (`intraOpNumThreads`/`interOpNumThreads` 1): the default pool's threads spin after each run and slowed the
+     pgvector query that follows from p50 ~55 to ~180 ms on the 2-core host (BENCHMARKS.md); one question needs only
+     ~10 ms on one core. The batch job keeps the default pool.
+  4. **Never mix vector spaces:** the model name (with revision) is stored per chunk and is part of the content hash;
+     switching models re-embeds everything; retrieval only compares chunks of the API's model and returns 503
+     `INDEX_NOT_READY` when the index was built with another one; the recommender refuses table vectors from more than
+     one model.
+  5. **Answerer thresholds per model:** each embedder carries its own parameters, tuned on the dataset-F dev split only
+     (local: min score 0.425, margin 0.16, clarify at ≥ 4 tables — the centre of the dev plateau).
+  6. **Semantic recommendations:** SEMANTIC scores a table by the activity-weighted similarity of its chunk embedding to
+     the tables the user used (reason `SIMILAR_CONTENT` + source table, migration 015); HYBRID_SEM = (1 − w)·HYBRID +
+     w·SEMANTIC. w is chosen on a 30-day validation window before the hold-out (precision@3), never on the hold-out.
+     Table chunks contain no restricted column names, so content similarity cannot reveal restricted metadata.
+- **Results:**
+  - Assistant, test split: recall@5 0.812 and behaviour accuracy 0.769 with the local model vs 0.831 / 0.821 with the
+    mock (30 vs 32 of 39 questions); 0 leaks with both. The real model wins where meaning matters (semantic questions
+    12/14 vs 11/14, out-of-scope refusals 7/8 vs 5/8) and loses on ambiguous and cross-domain questions, where the
+    answerer's score-gap rule decides between ANSWER and CLARIFY. Dev accuracy rose to 0.952, so part of the dev gain
+    did not carry over. On 39 questions none of these differences is statistically meaningful.
+  - Recommendations, 30-day hold-out: SEMANTIC alone precision@3 0.264 (below RANDOM 0.285); HYBRID_SEM (w = 0.5)
+    0.396 vs HYBRID 0.431. On validation HYBRID_SEM had edged out HYBRID (0.374 vs 0.360, about 2 hits for 49 users).
+    The synthetic behaviour is generated from department and domain affinity, not from content similarity, so a content
+    signal has little to find here. **HYBRID stays served:** HYBRID_SEM now needs a validation gain of at least 0.02
+    precision@3 (`MIN_SEMANTIC_GAIN`), a threshold added after seeing the hold-out (disclosed in EVALUATION.md).
+- **Alternatives:** an LLM generation step (Ollama) — deferred to an optional 8c: a 3B model on this 2-core CPU is
+  expected to take tens of seconds per answer (not measured) and needs a separate install; hybrid lexical + semantic
+  retrieval (RRF) — not tried: dev accuracy was already 0.952, so dev could not show a gain and adopting it would
+  have been decided on the test split.
+- **Consequences:** the mock stays the default (tests and a fresh clone need no model files); `EMBEDDING_PROVIDER=local`
+  is opt-in and documented. The API process loads the model on the first question (~4 s) and holds ~100 MB more.

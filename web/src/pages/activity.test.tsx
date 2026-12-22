@@ -139,5 +139,7 @@ describe("recommendations panel", () => {
     expect(reasonText({ ...base, code: "POPULAR_IN_DEPARTMENT" })).toBe("Popular in your department");
     expect(reasonText({ ...base, code: "POPULAR_IN_DOMAIN", domain: "Sales" })).toBe("You often use Sales data");
     expect(reasonText({ ...base, code: "POPULAR_OVERALL" })).toBe("Popular across the catalog");
+    expect(reasonText({ ...base, code: "SIMILAR_CONTENT", table: "c.s.refund_history", tableBusinessName: "Refund History" }))
+      .toBe("Similar in content to Refund History");
   });
 });

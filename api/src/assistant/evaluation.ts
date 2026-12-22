@@ -16,6 +16,7 @@ import { REPO_ROOT } from "../config.js";
 import type { Database } from "../db.js";
 import { type Role, viewerFor } from "../viewer.js";
 import { type AnswerParams, answerFrom, type Behaviour, DEFAULT_PARAMS, type RetrievedChunk } from "./answerer.js";
+import type { Embedder } from "./embedder.js";
 import { retrieve, TOP_K } from "./retrieval.js";
 
 export const QUESTIONS_FILE = resolve(REPO_ROOT, "sample_data", "rag_eval", "rag_eval_questions.jsonl");
@@ -53,12 +54,12 @@ export function splitOf(questions: Question[]): Map<string, "dev" | "test"> {
 export interface Retrieved { question: Question; role: Role; chunks: RetrievedChunk[] }
 
 /** Retrieval does not depend on the answer parameters, so it runs once and tuning re-scores in memory. */
-export async function retrieveAll(db: Database, questions: Question[]): Promise<Retrieved[]> {
+export async function retrieveAll(db: Database, embedder: Embedder, questions: Question[]): Promise<Retrieved[]> {
   const out: Retrieved[] = [];
   for (const q of questions) {
     const role = ROLE_BY_LABEL[q.asking_role];
     if (!role) throw new Error(`${q.question_id}: unknown role ${q.asking_role}`);
-    out.push({ question: q, role, chunks: await retrieve(db, viewerFor(role), q.question, TOP_K) });
+    out.push({ question: q, role, chunks: await retrieve(db, embedder, viewerFor(role), q.question, TOP_K) });
   }
   return out;
 }

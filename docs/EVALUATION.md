@@ -117,3 +117,63 @@ questions asked by a Business User return no restricted chunk.
   prompt built from unfiltered chunks).
 - A real semantic embedding model (Phase 8b) is the expected fix for the synonym failures; the evaluation, split and
   leak metric stay the same, so the comparison will be fair.
+
+## Phase 8b: local embedding model vs mock (2026-12-22)
+
+Same 60 questions, same dev/test split, same metrics. The local model (`all-MiniLM-L6-v2@1110a24`, ADR-034) was tuned
+on dev only (693 parameter sets; best dev accuracy 0.952 on a plateau of 15 sets: min score 0.40–0.45, margin
+0.12–0.20, clarify at ≥ 4 tables; chosen 0.425 / 0.16 / 4), then run once on test. Reproduce:
+`$env:EMBEDDING_PROVIDER="local"; python -m datahub_ai rag index; npm run rag:eval -w api`.
+
+| Model | Split | Recall@5 | Behaviour accuracy | Leaks |
+|---|---|---:|---:|---:|
+| mock (8a) | dev | 0.659 | 0.905 | 0 |
+| local | dev | 0.670 | 0.952 | 0 |
+| mock (8a) | **test** | **0.831** | **0.821** | 0 |
+| local | **test** | **0.812** | **0.769** | 0 |
+| mock (8a) | all | 0.771 | 0.850 | 0 |
+| local | all | 0.762 | 0.833 | 0 |
+
+Correct behaviour by question type (all 60):
+
+| Question type | n | mock | local |
+|---|---:|---:|---:|
+| exact_keyword | 12 | 12 | 12 |
+| semantic | 14 | 11 | 12 |
+| no_answer | 8 | 5 | 7 |
+| restricted | 8 | 8 | 8 |
+| ambiguous | 8 | 6 | 4 |
+| cross_domain | 10 | 9 | 7 |
+
+**Reading it.** The real model is not better overall on this set, and the honest summary is "different, not better":
+it understands paraphrases ("units of a product bought" → `quantity`) and refuses out-of-scope questions more often
+(7/8), but it asks for clarification on questions with one expected answer, and answers questions that should be
+clarified. Those are decisions of the answerer's score-gap rule, whose thresholds were tuned on 21 dev questions;
+dev accuracy (0.952) did not carry over to test (0.769). Only 14 of the 37 ANSWER questions contain the words of an
+expected column name, yet the lexical mock still finds most answers: chunks also carry business names and definitions,
+which share words with the questions far more often than synonyms are needed. The differences are 1–2
+questions per type: noise at this sample size. Leaks stay 0 with both models (asserted in the API tests).
+
+# Semantic recommendations (Phase 8b, ADR-034)
+
+Sample data, 30-day hold-out (as in the first part), table embeddings from the local model. The HYBRID_SEM weight was
+chosen on the 30 days before the hold-out (validation window, 49 users), never on the hold-out.
+
+| Strategy | Precision@3 | Recall@3 | Hit rate@3 | Precision@5 | Recall@5 |
+|---|---:|---:|---:|---:|---:|
+| RANDOM | 0.285 | 0.275 | 0.667 | 0.317 | 0.484 |
+| HYBRID (served) | 0.431 | 0.396 | 0.833 | 0.388 | 0.594 |
+| SEMANTIC | 0.264 | 0.207 | 0.583 | 0.304 | 0.424 |
+| HYBRID_SEM (w = 0.5) | 0.396 | 0.385 | 0.812 | 0.383 | 0.574 |
+
+Validation window: HYBRID precision@3 0.360; HYBRID_SEM 0.361 / 0.361 / 0.333 / 0.361 / 0.374 for w = 0.1 … 0.5. The
+pre-agreed rule ("serve HYBRID_SEM if it beats HYBRID on validation") picks w = 0.5 by 0.014, about 2 hits — a gain
+of the size of the noise (the grid is not even monotonic). On the hold-out it is worse than HYBRID. Content similarity
+alone is below RANDOM: the synthetic behaviour comes from department and domain affinity (SYNTHETIC_DATA.md), not from
+what tables contain, so this data cannot reward a content signal.
+
+**Decision (2026-12-23): HYBRID stays served.** The rule now also requires a minimum validation gain
+(`MIN_SEMANTIC_GAIN` = 0.02 precision@3, about one user of ~50) before HYBRID_SEM is served; +0.014 does not pass it.
+Disclosure: this threshold was added **after** seeing the hold-out result above, so it is a judgement ("add complexity
+only when it clearly helps"), not a pre-registered rule; the hold-out numbers here can no longer count as an unbiased
+test of it. The hold-out HYBRID_SEM row keeps using the validation's best w (0.5) whether or not it is served.

@@ -21,8 +21,10 @@ const schema = z.object({
   SESSION_TTL_HOURS: z.coerce.number().min(0.25).max(24).default(8),
   SESSION_COOKIE_SECURE: z.enum(["true", "false"]).default("false"),
   ALLOWED_ORIGINS: z.string().default("http://127.0.0.1:5173,http://localhost:5173"),
-  // Phase 8a: only the [Simulated] mock providers exist; anything else fails at start-up instead of at the first question.
-  EMBEDDING_PROVIDER: z.literal("mock").default("mock"),
+  // Phase 8: mock (Simulated) or local (all-MiniLM-L6-v2, ADR-034) embeddings; the answerer is still the mock.
+  // Anything else fails at start-up instead of at the first question.
+  EMBEDDING_PROVIDER: z.enum(["mock", "local"]).default("mock"),
+  EMBEDDING_MODEL_DIR: z.string().trim().optional(),
   LLM_PROVIDER: z.literal("mock").default("mock"),
 });
 
@@ -45,6 +47,7 @@ export interface Config {
   db: { host: string; port: number; database: string; user: string; password: string };
   api: { host: string; port: number };
   auth: AuthConfig;
+  assistant: { embeddingProvider: "mock" | "local"; modelDir?: string };
 }
 
 /** Load `<repo>/.env` if present. Variables already set in the environment take precedence. */
@@ -69,5 +72,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       cookieSecure: e.SESSION_COOKIE_SECURE === "true",
       allowedOrigins: e.ALLOWED_ORIGINS.split(",").map((o) => o.trim()).filter(Boolean),
     },
+    assistant: { embeddingProvider: e.EMBEDDING_PROVIDER, modelDir: e.EMBEDDING_MODEL_DIR || undefined },
   };
 }

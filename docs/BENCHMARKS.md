@@ -14,6 +14,53 @@ with `enable_indexscan = off, enable_bitmapscan = off` for the session to show w
 The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
 objects (28 %) — a deliberately harsh case; real definitions are far more varied.
 
+### Phase 8b: local embedding model (all-MiniLM-L6-v2, ONNX Runtime, 2026-12-22) — heavily loaded host
+
+Host CPU at 100 % during all of these runs (other desktop programs), so absolute times are upper bounds.
+
+| Operation | Time |
+|---|---:|
+| `rag model download` (~90 MB, SHA-256 verified) | 35 s |
+| Model load (Python / Node.js) | 4.7 s / 3.7 s |
+| Python batch embedding, idle-ish host (batches of 32) | ~32 chunks/s |
+| `rag index` of the 50,000 bench chunks with the local model (all re-embedded + HNSW rebuilt) | 60.5 min |
+| … of which embedding (~17 chunks/s under load) | ~50 min |
+| … of which `CREATE INDEX … USING hnsw` | ~8 min |
+| One question in Node.js (tokenise + model + pooling), 1 thread | p50 10.8 / p95 40.6 ms |
+
+The mock embedding built the same index in 288–362 s; the model makes the first build ~10× slower. Incremental
+re-runs only embed changed chunks, so day-to-day cost depends on how many definitions change.
+
+**HNSW quality with local vectors** (same 50 queries and method as 8a, top 8, `prepare=False`):
+
+| Viewer | HNSW recall@8 vs exact | HNSW median | Exact median |
+|---|---:|---:|---:|
+| Business User (restricted filtered) | 0.998 (min 0.875) | 64 ms | 979 ms |
+| Governance Officer (no filter) | 0.998 (min 0.875) | 76 ms | 1,017 ms |
+
+**ONNX Runtime threads (bug found by the benchmark).** The first `EMBEDDING_PROVIDER=local npm run bench` gave the
+assistant p50 ~400 ms and p95 0.8–1.5 s although one embedding takes ~11 ms. An A/B in one process (embed, then the
+same pgvector query, 45 questions × 2 rounds) showed the cause: with ONNX Runtime's default thread pool the query after
+an embedding took p50 180–183 ms; with `intraOpNumThreads: 1, interOpNumThreads: 1` 51–59 ms. The pool threads keep
+spinning after each run and take the CPU PostgreSQL needs (2 cores). The API now uses one thread (ADR-034); the Python
+batch job keeps the default pool (throughput, no database query competing per text).
+
+**HTTP (`EMBEDDING_PROVIDER=local npm run bench`, with indexes):**
+
+| Scenario | Default thread pool p50 / p95 ms | One thread p50 / p95 ms |
+|---|---:|---:|
+| assistant: column question | 393.6 / 1094.9 | 88.6 / 264.7 |
+| assistant: table question | 417.3 / 828.9 | 75.9 / 257.5 |
+| assistant: nothing similar | 403.1 / 1472.2 | 97.1 / 227.1 |
+| all requests (900) | 103.6 / 608.5 | 39.5 / 195.6 |
+
+With one thread NFR1 (p95 < 300 ms) is met for every scenario, also on this loaded host (8a mock on a noisy host:
+assistant p95 78–118 ms; the model adds ~10–40 ms per question plus the load). One earlier run stopped at the first
+scenario with an HTTP 500 right after the 60-minute index build (cold cache; not reproduced in the two later runs).
+
+After the measurement the bench database was re-indexed with the mock model, so the default `npm run bench` works
+(the API answers 503 `INDEX_NOT_READY` when the index was built with another model).
+
 ### Phase 8a: metadata assistant (migration 014, 2026-12-22) — noisy host
 
 The seed script now also runs `rag index`: 50,000 chunks (2,000 tables + 48,000 columns, 4.5 % restricted).

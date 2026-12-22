@@ -4,18 +4,24 @@ _Last updated: 2026-12-22_
 
 ## Current phase
 
-**Phase 8a — Metadata assistant (RAG, mock models): complete, awaiting commit.** Acceptance criteria of Phase 8
-(PROJECT_PLAN), all tested: retrieval recall@5 and answer behaviour measured on the 60 questions of dataset F with a
-dev/test split (test: recall@5 0.831, behaviour accuracy 0.821; docs/EVALUATION.md); restricted questions never leak
-(0 leaks, asserted by the API test suite; Business Users never receive a restricted chunk, a DGO does). The embedding
-and the answerer are **[Simulated]** mocks; a real local embedding model, an optional local LLM and the semantic
-recommendation stage are **Phase 8b [Planned]**, which needs separate approval (new dependencies).
+**Phase 8b — Local embedding model + semantic recommendations: complete, awaiting commit.** The assistant can now
+use a real sentence-embedding model (**[Implemented]** all-MiniLM-L6-v2 via ONNX Runtime, run locally in the Python
+batch job and in the API process; files from a pinned revision with verified SHA-256). The mock stays the default.
+Re-running dataset F with the local model (parameters re-tuned on dev only): test recall@5 0.812 (mock 0.831),
+behaviour accuracy 0.769 (mock 0.821), 0 leaks; paraphrase and out-of-scope questions improve, ambiguous questions get
+worse (docs/EVALUATION.md). Semantic recommendations (**[Implemented]** SEMANTIC, HYBRID_SEM) are evaluated but **not
+served**: on the hold-out HYBRID_SEM 0.396 vs HYBRID 0.431 precision@3. The answerer is still the **[Simulated]**
+extractive one; a local LLM is the optional **Phase 8c [Planned]**.
+
+**Phase 8a — Metadata assistant: complete** (committed `18fbb8a`). Acceptance criteria of Phase 8 (PROJECT_PLAN), all
+tested: retrieval recall@5 and answer behaviour measured on the 60 questions of dataset F with a dev/test split (test:
+recall@5 0.831, behaviour accuracy 0.821); restricted questions never leak (0 leaks, asserted by the API test suite).
 
 **Phase 7 — Recommendations: complete** (committed `16825ad`). Acceptance criteria (PROJECT_PLAN), all tested:
 Precision@K / Recall@K reported on a time-based hold-out (docs/EVALUATION.md: HYBRID precision@3 0.431 vs RANDOM
 0.285 and POPULAR 0.354, 30-day hold-out, 48 users); permissions respected (own rows only, `userId` → 400, reasons are
 structured codes, department rule needs ≥ 2 colleagues, only existing tables, read-only API grants). Stage 3
-(semantic, pgvector) is **[Planned]** for Phase 8b.
+(semantic, pgvector) was added in Phase 8b (evaluated, not served).
 
 **Phase 6 — Behaviour tracking: complete** (committed `5ff6773`). Acceptance criteria (PROJECT_PLAN), all tested:
 events are stored with session-derived identity (a `userId` in the body is a 400; anonymous calls 401); the recent and
@@ -33,7 +39,37 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 8a (2026-12-22, not yet committed)
+### Phase 8b (2026-12-22, not yet committed)
+- **[Implemented]** `datahub_ai/rag/local_model.py` and `api/src/assistant/localModel.ts`: all-MiniLM-L6-v2 (384
+  dimensions, max 256 tokens, mean pooling + L2 normalisation) on ONNX Runtime; CLI `rag model download|verify`
+  (pinned revision, SHA-256 checked, partial files discarded); files in git-ignored `models/` (ADR-034).
+- New dependencies: Python `onnxruntime` 1.32.0, `tokenizers` 0.23.3; Node.js `onnxruntime-node` 1.31.1,
+  `@huggingface/tokenizers` 0.3.0 (`npm audit` 0).
+- **[Implemented]** `EMBEDDING_PROVIDER=mock|local` in both the batch job and the API; the Python and TypeScript
+  pipelines agree within 1e-7 per component (shared fixture `local_embedding_vectors.json`). Each chunk stores its
+  model; the API returns 503 `INDEX_NOT_READY` if the index was built with another model (no mixed vector spaces).
+- Answerer parameters per model (local: minScore 0.425, margin 0.16, chosen at the centre of the dev plateau). The UI
+  notice says which embedding is used; the answerer is still labelled simulated.
+- **[Implemented]** Migration `015_semantic_recommendations`: strategy SEMANTIC, reason SIMILAR_CONTENT (with its
+  source table, CHECK). Content similarity from table chunk vectors; HYBRID_SEM = (1−w)·HYBRID + w·SEMANTIC with w
+  chosen on a validation window before the hold-out; HYBRID_SEM is served only with a validation gain ≥ 0.02
+  precision@3 (added after the hold-out, disclosed); `generate` keeps serving HYBRID (decision 2026-12-23).
+- Evaluation re-run (dataset F and recommendations) with the local model; results in docs/EVALUATION.md.
+- Benchmark found and fixed a latency bug: ONNX Runtime's default thread pool slowed the following pgvector query
+  ~3× on 2 cores; the API session now uses one thread (assistant p95 0.8–1.5 s → 227–265 ms; BENCHMARKS.md).
+- Measured (host CPU at 100 %): 50k chunks indexed with the local model in 60.5 min (mock: 5–6 min); HNSW recall@8
+  vs exact 0.998 with local vectors; question embedding in Node.js p50 10.8 ms; all 900 bench requests p95 196 ms.
+- Local database: migrated to 015, assistant index on the mock model (dev default); bench database re-indexed with
+  mock after the local measurement. Smoke test against the dev API (answer, clarification, not found, DGO sees
+  `mobile_number`, Business User does not, anonymous → 401).
+- Tests (run 2026-12-22, sequentially): Python **351 passed** in the full run, plus 1 test added afterwards for the minimum-gain rule (passed with
+  `tests/recommendations` and `tests/db/test_recommendations.py`) (18 new in total: model download/verification, local fixture and
+  similarity, provider errors, CLI, re-embedding on model switch, semantic recommendation model and store, migration
+  015 CHECKs); API **183 passed** (4 new: model guard 503, TypeScript–Python parity, dataset F with the local model
+  0 leaks, restricted column only for a DGO); web **49 passed** (1 new); `tsc --noEmit` clean; `npm run build:web`
+  OK; `npm audit` 0. Model-dependent tests skip when `models/` is absent.
+
+### Phase 8a (committed `18fbb8a`, 2026-12-22)
 - **[Implemented]** Migration `014_metadata_chunks`: one row per table/column chunk with `restricted` flag (CHECK: only
   columns), content hash, model name, `vector(384)` and an HNSW cosine index; API grant `SELECT` only (ADR-033).
 - **[Implemented]** `datahub_ai/rag/`: chunk builder (table chunks list only non-restricted column names), incremental
@@ -318,25 +354,32 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - The mock provider is not safe for concurrent writers (single-user development simulation): run one
   `publish-approved` at a time against it; the concurrent-worker test uses a serialised wrapper.
 - Mock UC starts with baseline comments; a real workspace starts without comments (ADR-012).
-- Python 3.14 compatibility of a local embedding runtime (Phase 8b; fastembed/ONNX planned) and PySpark (only if a phase needs it) is not yet
-  verified (ADR-010).
+- PySpark on Python 3.14 is not yet verified (ADR-010; only if a phase needs it). ONNX Runtime 1.32.0 works on 3.14.
 - Behaviour tracking: "popular" results can be up to 60 s old (cache per API process); search keywords are free text
   and may contain personal data typed by a user (bounded by `activity purge`, run by hand, no scheduler); no per-user
   rate limit beyond the 30 s duplicate check; `POST /api/activity` was not load-tested.
 - Recommendations: generated by hand (no scheduler), so they are as fresh as the last run; no CTR (needs impression
   logging); evaluated on synthetic data whose generator encodes department affinity (RULE wins for that reason) with
-  16 tables and 48 users (noisy); weights not tuned on a validation window; semantic stage planned for Phase 8b.
+  16 tables and 48 users (noisy); HYBRID weights not tuned on a validation window (only the semantic weight is); the semantic stage is evaluated but
+  not served (it lost on the hold-out).
 - Assistant (8a): the mock embedding is lexical, so synonyms and paraphrases fail (EVALUATION.md); common words such as
   "customer" make out-of-scope questions look answerable; the answerer only quotes definitions (cannot combine facts);
   `rag index` is run by hand after definition changes (no trigger or scheduler), so answers can lag behind approvals;
   a full HNSW rebuild blocks assistant queries until it commits; evaluated on 60 synthetic questions (small, noisy).
+- Local embedding model (8b): English only (a question in another language retrieves poorly); worse than the mock on
+  ambiguous questions; question embedding adds ~40 ms per question and the first question after start waits for the
+  model to load (~4 s); ~90 MB of model files must be downloaded once; switching provider needs a full re-index
+  (50k chunks: see BENCHMARKS.md) during which the API answers 503.
+- The web suite failed twice in a row with "Invalid Chai property" (jest-dom matchers not registered) while the host
+  CPU was at 100 %; the same files passed alone and the full suite passed 49/49 on the next run, with no code
+  change. Not yet explained (looks like a setup race under load); re-run before assuming a regression.
 - Popular counts only `VIEW_TABLE` events; column views count towards "recently viewed" but not popularity.
 - Reproducibility is guaranteed for the pinned library versions; upgrading Faker/NumPy may change outputs
   (the freshness test will detect this).
 
 ## Next steps
 
-1. Phase 8b — a real local embedding model (fastembed + ONNX MiniLM, new dependency), cross-language handling,
-   optional local LLM (Ollama), semantic recommendation stage; re-run the same evaluation (after approval).
-2. Optional, any time: re-run the benchmark on an idle machine.
-3. Optional, any time: run capability checks C1–C10 and record the results.
+1. Phase 8c (optional) — a local LLM (Ollama) that writes answers only from the cited chunks, with the same
+   evaluation and leak checks; cross-language handling (after approval).
+2. Phase 9 — containerisation, end-to-end browser tests, deployment hardening (PROJECT_PLAN).
+3. Optional, any time: re-run the benchmark on an idle machine; run capability checks C1–C10.

@@ -7,6 +7,7 @@ takes an EXCLUSIVE lock on recommendation_results, so two concurrent runs cannot
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -38,6 +39,17 @@ def load_inputs(conn: psycopg.Connection, as_of: datetime) -> tuple[pd.DataFrame
     return events, users, tables
 
 
+def load_table_vectors(conn: psycopg.Connection) -> tuple[str | None, dict[str, list[float]]]:
+    """Table embeddings from the assistant index (Phase 8b): (model, {table full name: vector}); ({}, None) if empty.
+    Table chunks list only non-restricted column names, so content similarity reveals nothing restricted."""
+    rows = conn.execute("SELECT embedding_model, full_name, embedding::text FROM metadata_chunks "
+                        "WHERE object_type = 'TABLE' ORDER BY full_name").fetchall()
+    models = {m for m, _, _ in rows}
+    if len(models) != 1:
+        return None, {}                          # empty, or a half-finished model switch: do not mix models
+    return models.pop(), {name: json.loads(vec) for _, name, vec in rows}
+
+
 @dataclass
 class GenerateReport:
     run_id: int
@@ -48,11 +60,14 @@ class GenerateReport:
     by_strategy: dict[str, int] = field(default_factory=dict)
     by_reason: dict[str, int] = field(default_factory=dict)
     cold_start_users: int = 0
+    strategy: str = "HYBRID"
+    embedding_model: str | None = None
 
     def to_dict(self) -> dict:
         return {"runId": self.run_id, "asOf": self.as_of.isoformat(), "k": self.k, "users": self.users,
                 "recommendations": self.recommendations, "byStrategy": self.by_strategy, "byReason": self.by_reason,
-                "coldStartUsers": self.cold_start_users}
+                "coldStartUsers": self.cold_start_users, "strategy": self.strategy,
+                "embeddingModel": self.embedding_model}
 
 
 def generate_recommendations(conn: psycopg.Connection, *, k: int = DEFAULT_K) -> GenerateReport:
@@ -62,18 +77,24 @@ def generate_recommendations(conn: psycopg.Connection, *, k: int = DEFAULT_K) ->
         conn.execute("LOCK TABLE recommendation_results IN EXCLUSIVE MODE")
         (as_of,) = conn.execute("SELECT now()").fetchone()
         events, users, tables = load_inputs(conn, as_of)
-        ctx = model.build_context(events, users, tables, as_of)
-        recs = model.recommend(ctx, "HYBRID", k=k)
+        embedding_model, vectors = load_table_vectors(conn)
+        # Serve HYBRID_SEM only when the validation decision says so and table embeddings exist (ADR-034).
+        strategy = model.SERVED_STRATEGY if vectors or model.SERVED_STRATEGY == "HYBRID" else "HYBRID"
+        ctx = model.build_context(events, users, tables, as_of, table_vectors=vectors or None)
+        recs = model.recommend(ctx, strategy, k=k)
 
         flat = [(user, rank, r) for user, items in recs.items() for rank, r in enumerate(items, start=1)]
-        params = {"strategy": "HYBRID", "k": k, "halfLifeDays": model.HALF_LIFE_DAYS,
+        params = {"strategy": strategy, "k": k, "semanticWeight": model.SEMANTIC_WEIGHT,
+                  "embeddingModel": embedding_model if strategy == "HYBRID_SEM" else None, "halfLifeDays": model.HALF_LIFE_DAYS,
                   "ruleLookbackDays": model.RULE_LOOKBACK_DAYS, "excludeRecentDays": model.EXCLUDE_RECENT_DAYS,
                   "minColleagues": model.MIN_COLLEAGUES, "minCfEvents": model.MIN_CF_EVENTS,
                   "cfWeight": model.CF_WEIGHT, "departmentWeight": model.DEPARTMENT_WEIGHT}
         report = GenerateReport(run_id=0, as_of=as_of, k=k, users=len(recs), recommendations=len(flat),
                                 by_strategy=dict(sorted(Counter(r.strategy for _, _, r in flat).items())),
                                 by_reason=dict(sorted(Counter(r.reason_code for _, _, r in flat).items())),
-                                cold_start_users=int((ctx.events_per_user < model.MIN_CF_EVENTS).sum()))
+                                cold_start_users=int((ctx.events_per_user < model.MIN_CF_EVENTS).sum()),
+                                strategy=strategy,
+                                embedding_model=embedding_model if strategy == "HYBRID_SEM" else None)
         (report.run_id,) = conn.execute(
             "INSERT INTO recommendation_runs (kind, as_of, params, metrics) VALUES ('GENERATE', %s, %s, %s) "
             "RETURNING run_id", (as_of, Jsonb(params), Jsonb({}))).fetchone()
@@ -97,15 +118,20 @@ def generate_recommendations(conn: psycopg.Connection, *, k: int = DEFAULT_K) ->
 
 
 def run_evaluation(conn: psycopg.Connection, *, holdout_days: int = 30, ks: tuple[int, ...] = (3, 5),
-                   seed: int = 42) -> tuple[int, EvaluationReport]:
+                   seed: int = 42, validation_days: int = 30) -> tuple[int, EvaluationReport]:
     with conn.transaction():
         (now,) = conn.execute("SELECT now()").fetchone()
         events, users, tables = load_inputs(conn, now)
-        report = evaluate(events, users, tables, holdout_days=holdout_days, ks=ks, seed=seed)
+        embedding_model, vectors = load_table_vectors(conn)
+        report = evaluate(events, users, tables, holdout_days=holdout_days, ks=ks, seed=seed,
+                          table_vectors=vectors or None, validation_days=validation_days)
+        if report.semantic is not None:
+            report.semantic["embeddingModel"] = embedding_model
         (run_id,) = conn.execute(
             "INSERT INTO recommendation_runs (kind, as_of, params, metrics) VALUES ('EVALUATE', %s, %s, %s) "
             "RETURNING run_id",
-            (report.cut, Jsonb({"holdoutDays": holdout_days, "ks": list(ks), "seed": seed}),
+            (report.cut, Jsonb({"holdoutDays": holdout_days, "ks": list(ks), "seed": seed,
+                                "validationDays": validation_days}),
              Jsonb(report.to_dict()))).fetchone()
         conn.execute("INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, details) "
                      "VALUES (NULL, 'RECOMMENDATIONS_EVALUATED', 'RECOMMENDATION_RUN', %s, %s)",

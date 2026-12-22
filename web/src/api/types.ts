@@ -177,7 +177,8 @@ export interface PopularTable extends ActivityTable { viewers: number; views: nu
 export interface PopularList { days: number; minViewers: number; items: PopularTable[] }
 
 /** Precomputed recommendations (mirrors api/src/recommendations/routes.ts). */
-export const REASON_CODES = ["SIMILAR_TO_VIEWED", "POPULAR_IN_DEPARTMENT", "POPULAR_IN_DOMAIN", "POPULAR_OVERALL"] as const;
+export const REASON_CODES = ["SIMILAR_TO_VIEWED", "SIMILAR_CONTENT", "POPULAR_IN_DEPARTMENT", "POPULAR_IN_DOMAIN",
+                             "POPULAR_OVERALL"] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
 export interface Recommendation extends ActivityTable {
   rank: number;
@@ -201,5 +202,6 @@ export interface AssistantAnswer {
   answer: string;
   citations: AssistantCitation[];
   embeddingModel: string;
+  embeddingLabel: string;
   answerer: string;
 }

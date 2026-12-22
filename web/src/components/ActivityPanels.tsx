@@ -13,6 +13,8 @@ export function reasonText(r: Recommendation["reason"]): string {
   switch (r.code) {
     case "SIMILAR_TO_VIEWED":
       return `Because you viewed ${r.tableBusinessName ?? r.table?.split(".").at(-1) ?? "a similar table"}`;
+    case "SIMILAR_CONTENT":
+      return `Similar in content to ${r.tableBusinessName ?? r.table?.split(".").at(-1) ?? "a table you used"}`;
     case "POPULAR_IN_DEPARTMENT":
       return "Popular in your department";
     case "POPULAR_IN_DOMAIN":

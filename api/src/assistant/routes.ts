@@ -11,20 +11,20 @@ import { currentUser, currentViewer, requireJson, requireUser } from "../auth/mi
 import { audit } from "../auth/service.js";
 import type { Database } from "../db.js";
 import { answerFrom } from "./answerer.js";
-import { MOCK_MODEL } from "./embedding.js";
+import type { Embedder } from "./embedder.js";
 import { retrieve } from "./retrieval.js";
 
 const askBody = z.object({ question: z.string().trim().min(3).max(500) }).strict();
 
-export function assistantRouter(db: Database): Router {
+export function assistantRouter(db: Database, embedder: Embedder): Router {
   const r = Router();
   r.post("/assistant/ask", requireUser, requireJson, async (req, res) => {
     const { question } = askBody.parse(req.body);
     const user = currentUser(res);
-    const result = answerFrom(await retrieve(db, currentViewer(res), question));
+    const result = answerFrom(await retrieve(db, embedder, currentViewer(res), question), embedder.answerParams);
     await audit(db, "ASSISTANT_ASKED", user.userId, { type: "ASSISTANT" },
                 { behaviour: result.behaviour, citations: result.citations.length });
-    res.json({ ...result, embeddingModel: MOCK_MODEL, answerer: "mock-extractive" });
+    res.json({ ...result, embeddingModel: embedder.model, embeddingLabel: embedder.label, answerer: "mock-extractive" });
   });
   return r;
 }

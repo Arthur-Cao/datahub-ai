@@ -31,7 +31,7 @@ from psycopg import sql
 
 from datahub_ai.auth import load_users
 from datahub_ai.db import DbSettings, connect, ensure_api_role, migrate
-from datahub_ai.rag import MOCK_MODEL, index_metadata, mock_embed
+from datahub_ai.rag import MOCK_MODEL, index_metadata, mock_embed_batch
 
 CATALOG = "bench_catalog"
 BENCH_USER = {"user_id": "BENCH1", "username": "bench.reader", "department": "Benchmark", "role": "BUSINESS_USER",
@@ -216,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         conn.execute("ANALYZE user_activity")
         conn.commit()
         started = time.perf_counter()
-        report = index_metadata(conn, MOCK_MODEL, mock_embed)     # RAG chunks + HNSW index (Phase 8a)
+        report = index_metadata(conn, MOCK_MODEL, mock_embed_batch)     # RAG chunks + HNSW index (Phase 8a)
         counts["rag_chunks"] = report.chunks
         counts["rag_index_seconds"] = round(time.perf_counter() - started, 1)
         conn.execute("ANALYZE metadata_chunks")

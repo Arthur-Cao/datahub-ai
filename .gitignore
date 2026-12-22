@@ -46,3 +46,6 @@ Desktop.ini
 # --- Logs ---
 *.log
 logs/
+
+# Local embedding model files (downloaded by `python -m datahub_ai rag model download`, ~90 MB)
+models/

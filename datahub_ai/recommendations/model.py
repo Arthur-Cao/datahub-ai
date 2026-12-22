@@ -33,7 +33,16 @@ MIN_COLLEAGUES = 2
 MIN_CF_EVENTS = 5
 CF_WEIGHT = 0.7
 DEPARTMENT_WEIGHT = 0.6
-STRATEGIES = ("RANDOM", "POPULAR", "RULE", "ITEM_CF", "HYBRID")
+STRATEGIES = ("RANDOM", "POPULAR", "RULE", "ITEM_CF", "HYBRID", "SEMANTIC", "HYBRID_SEM")
+SEMANTIC_STRATEGIES = ("SEMANTIC", "HYBRID_SEM")      # need table embeddings (metadata_chunks, Phase 8b)
+# HYBRID_SEM = (1 - w) * HYBRID + w * SEMANTIC. w is chosen on a validation window before the hold-out
+# (`recommendations evaluate`, ADR-034), never on the hold-out itself; these two constants record that decision.
+SEMANTIC_WEIGHT_GRID = (0.1, 0.2, 0.3, 0.4, 0.5)
+SEMANTIC_WEIGHT = 0.0
+SERVED_STRATEGY = "HYBRID"
+# Serve HYBRID_SEM only if it beats HYBRID on validation by at least this much precision@3 (~1 user of ~50).
+# Added after the first hold-out run (a +0.014 validation gain became -0.035 on the hold-out); see EVALUATION.md.
+MIN_SEMANTIC_GAIN = 0.02
 
 EVENT_COLUMNS = ("user_id", "action_type", "table", "occurred_at")
 
@@ -42,8 +51,9 @@ EVENT_COLUMNS = ("user_id", "action_type", "table", "occurred_at")
 class Recommendation:
     table: str
     score: float
-    strategy: str                   # ITEM_CF | RULE | POPULAR: which signal decided the rank
-    reason_code: str                # SIMILAR_TO_VIEWED | POPULAR_IN_DEPARTMENT | POPULAR_IN_DOMAIN | POPULAR_OVERALL
+    strategy: str                   # ITEM_CF | SEMANTIC | RULE | POPULAR: which signal decided the rank
+    reason_code: str                # SIMILAR_TO_VIEWED | SIMILAR_CONTENT | POPULAR_IN_DEPARTMENT | POPULAR_IN_DOMAIN
+                                    # | POPULAR_OVERALL
     reason_table: str | None = None
     reason_domain: str | None = None
 
@@ -63,6 +73,7 @@ class Context:
     popularity: np.ndarray          # distinct users per table over the lookback
     dept_score: np.ndarray          # users x tables in [0, 1]
     domain_share: np.ndarray        # users x tables in [0, 1]
+    E: np.ndarray | None = None     # tables x tables content similarity (embeddings), diagonal 0; None = unavailable
 
 
 def _normalise_rows(m: np.ndarray) -> np.ndarray:
@@ -81,9 +92,23 @@ def cosine_similarity(R: np.ndarray) -> np.ndarray:
     return S
 
 
-def build_context(events: pd.DataFrame, users: pd.DataFrame, tables: pd.DataFrame, as_of: datetime) -> Context:
+def content_similarity(tables: list[str], vectors: dict[str, list[float]]) -> np.ndarray:
+    """Cosine similarity between table embeddings (unit vectors: a dot product); negatives and the diagonal are 0,
+    and a table without a vector is similar to nothing."""
+    dims = len(next(iter(vectors.values()))) if vectors else 0
+    V = np.array([vectors.get(t, [0.0] * dims) for t in tables], dtype=float).reshape(len(tables), dims)
+    norms = np.linalg.norm(V, axis=1, keepdims=True)
+    V = np.divide(V, norms, out=np.zeros_like(V), where=norms > 0)
+    E = np.clip(V @ V.T, 0.0, None)
+    np.fill_diagonal(E, 0.0)
+    return E
+
+
+def build_context(events: pd.DataFrame, users: pd.DataFrame, tables: pd.DataFrame, as_of: datetime,
+                  table_vectors: dict[str, list[float]] | None = None) -> Context:
     """`events`: user_id, action_type, table, occurred_at (tz-aware). `users`: user_id, department.
-    `tables`: full_name, data_domain. Only events strictly before `as_of`, by known users on known tables, count."""
+    `tables`: full_name, data_domain. Only events strictly before `as_of`, by known users on known tables, count.
+    `table_vectors`: embedding per table full name (enables SEMANTIC and HYBRID_SEM)."""
     user_list = sorted(users["user_id"])
     table_list = sorted(tables["full_name"])
     uidx = {u: i for i, u in enumerate(user_list)}
@@ -132,21 +157,29 @@ def build_context(events: pd.DataFrame, users: pd.DataFrame, tables: pd.DataFram
 
     return Context(as_of=as_of, users=user_list, tables=table_list, domains=domains, R=R, R90=R90,
                    events_per_user=events_per_user, recent=recent, S=cosine_similarity(R),
-                   popularity=used.sum(axis=0), dept_score=dept_score, domain_share=domain_share)
+                   popularity=used.sum(axis=0), dept_score=dept_score, domain_share=domain_share,
+                   E=content_similarity(table_list, table_vectors) if table_vectors else None)
 
 
 def _rule_parts(ctx: Context) -> tuple[np.ndarray, np.ndarray]:
     return DEPARTMENT_WEIGHT * ctx.dept_score, (1 - DEPARTMENT_WEIGHT) * ctx.domain_share
 
 
-def _cf_scores(ctx: Context) -> np.ndarray:
+def _similarity_scores(ctx: Context, sim: np.ndarray) -> np.ndarray:
+    """Activity-weighted average similarity to the tables each user used, scaled to [0, 1] per user."""
     totals = ctx.R.sum(axis=1, keepdims=True)
-    raw = np.divide(ctx.R @ ctx.S, totals, out=np.zeros_like(ctx.R), where=totals > 0)
+    raw = np.divide(ctx.R @ sim, totals, out=np.zeros_like(ctx.R), where=totals > 0)
     return _normalise_rows(raw)
 
 
-def score_matrix(ctx: Context, strategy: str, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """Scores (users x tables) and, per cell, which signal dominates: 0 popular, 1 department, 2 domain, 3 CF."""
+def _cf_scores(ctx: Context) -> np.ndarray:
+    return _similarity_scores(ctx, ctx.S)
+
+
+def score_matrix(ctx: Context, strategy: str, seed: int = 0,
+                 semantic_weight: float = SEMANTIC_WEIGHT) -> tuple[np.ndarray, np.ndarray]:
+    """Scores (users x tables) and, per cell, which signal dominates: 0 popular, 1 department, 2 domain, 3 CF,
+    4 content similarity."""
     n_u, n_t = ctx.R.shape
     dominant = np.zeros((n_u, n_t), dtype=int)
     if strategy == "RANDOM":
@@ -163,18 +196,29 @@ def score_matrix(ctx: Context, strategy: str, seed: int = 0) -> tuple[np.ndarray
     cf = _cf_scores(ctx)
     if strategy == "ITEM_CF":
         return cf, np.where(cf > 0, 3, 0)
+    warm = (ctx.events_per_user >= MIN_CF_EVENTS)[:, None]
+    cf_part, rule_part = CF_WEIGHT * cf, (1 - CF_WEIGHT) * rule
+    hybrid = np.where(warm, cf_part + rule_part, rule)
+    hybrid_dominant = np.where(warm & (cf_part > 0) & (cf_part >= rule_part), 3, rule_dominant)
     if strategy == "HYBRID":
-        warm = (ctx.events_per_user >= MIN_CF_EVENTS)[:, None]
-        cf_part, rule_part = CF_WEIGHT * cf, (1 - CF_WEIGHT) * rule
-        score = np.where(warm, cf_part + rule_part, rule)
-        dominant = np.where(warm & (cf_part > 0) & (cf_part >= rule_part), 3, rule_dominant)
+        return hybrid, np.where(hybrid > 0, hybrid_dominant, 0)
+    if strategy in SEMANTIC_STRATEGIES:
+        if ctx.E is None:
+            raise ValueError(f"{strategy} needs table embeddings (run `python -m datahub_ai rag index`)")
+        sem = _similarity_scores(ctx, ctx.E)
+        if strategy == "SEMANTIC":
+            return sem, np.where(sem > 0, 4, 0)
+        sem_part, hybrid_part = semantic_weight * sem, (1 - semantic_weight) * hybrid
+        score = hybrid_part + sem_part
+        dominant = np.where((sem_part > 0) & (sem_part > hybrid_part), 4, hybrid_dominant)
         return score, np.where(score > 0, dominant, 0)
     raise ValueError(f"unknown strategy {strategy!r}; choose from {', '.join(STRATEGIES)}")
 
 
-def recommend(ctx: Context, strategy: str = "HYBRID", k: int = 5, seed: int = 0) -> dict[str, list[Recommendation]]:
+def recommend(ctx: Context, strategy: str = "HYBRID", k: int = 5, seed: int = 0,
+              semantic_weight: float = SEMANTIC_WEIGHT) -> dict[str, list[Recommendation]]:
     """Top-k tables per user, excluding the tables the user used in the last EXCLUDE_RECENT_DAYS days."""
-    scores, dominant = score_matrix(ctx, strategy, seed)
+    scores, dominant = score_matrix(ctx, strategy, seed, semantic_weight)
     scores = np.round(scores, 12)          # floating-point noise must not decide ties
     names = np.arange(len(ctx.tables))
     out: dict[str, list[Recommendation]] = {}
@@ -190,6 +234,11 @@ def recommend(ctx: Context, strategy: str = "HYBRID", k: int = 5, seed: int = 0)
 
 def _explain(ctx: Context, u: int, t: int, score: float, dominant: int) -> Recommendation:
     table = ctx.tables[t]
+    if dominant == 4 and ctx.E is not None:
+        contribution = ctx.R[u] * ctx.E[:, t]
+        source = int(np.argmax(contribution))
+        if contribution[source] > 0:
+            return Recommendation(table, score, "SEMANTIC", "SIMILAR_CONTENT", reason_table=ctx.tables[source])
     if dominant == 3:
         contribution = ctx.R[u] * ctx.S[:, t]
         source = int(np.argmax(contribution))

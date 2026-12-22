@@ -101,7 +101,7 @@ def should_rebuild(changed: int, total: int) -> bool:
     return changed >= REBUILD_MIN_ROWS and changed >= REBUILD_FRACTION * total
 
 
-def index_metadata(conn: psycopg.Connection, model: str, embed: Callable[[str], list[float]],
+def index_metadata(conn: psycopg.Connection, model: str, embed_batch: Callable[[list[str]], list[list[float]]],
                    *, rebuild_index: bool | None = None) -> IndexReport:
     """Bring metadata_chunks in line with the catalog, re-embedding only chunks whose content changed.
 
@@ -115,7 +115,7 @@ def index_metadata(conn: psycopg.Connection, model: str, embed: Callable[[str], 
             "SELECT object_type, full_name, content_hash FROM metadata_chunks")}
         chunks = build_chunks(conn)
         report.chunks = len(chunks)
-        upserts = []
+        pending: list[tuple[Chunk, str]] = []
         for c in chunks:
             digest = c.digest(model)
             old = existing.pop((c.object_type, c.full_name), None)
@@ -126,8 +126,11 @@ def index_metadata(conn: psycopg.Connection, model: str, embed: Callable[[str], 
                 report.inserted += 1
             else:
                 report.updated += 1
-            upserts.append((c.object_type, c.full_name, c.table_full_name, c.business_name, c.business_definition,
-                            c.restricted, c.content, digest, model, to_pgvector(embed(c.content))))
+            pending.append((c, digest))
+        vectors = embed_batch([c.content for c, _ in pending]) if pending else []
+        upserts = [(c.object_type, c.full_name, c.table_full_name, c.business_name, c.business_definition,
+                    c.restricted, c.content, digest, model, to_pgvector(vec))
+                   for (c, digest), vec in zip(pending, vectors, strict=True)]
         rebuild = should_rebuild(len(upserts), len(chunks)) if rebuild_index is None else rebuild_index
         if rebuild:
             conn.execute(f"DROP INDEX {HNSW_INDEX}")

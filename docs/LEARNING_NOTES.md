@@ -416,3 +416,35 @@ it a useful baseline before an LLM is added.
 ### Measure what you think you measure
 The first exact-vs-HNSW timing said "exact 7 ms": psycopg had auto-prepared the statement and both variants reused
 the HNSW plan. An `EXPLAIN ANALYZE` showed the truth (1.1 s). Always check the plan behind a surprising number.
+
+## Phase 8b
+
+### A sentence-embedding model is three steps
+Tokenize (WordPiece: "order_amount" → `order`, `_`, `amount`, max 256 tokens), run the transformer (one 384-float
+vector per token), then **mean pooling** (average the token vectors, ignoring padding via the attention mask) and L2
+normalisation. sentence-transformers does this for you; with ONNX Runtime it is ~30 lines, the same in Python and
+TypeScript.
+
+### ONNX = portable model file
+The trained network is exported once to `model.onnx`; any ONNX Runtime (Python, Node.js, C#, browser) can run it on
+CPU. Like writing data in Parquet so Spark, pandas and DuckDB can all read it. Different runtime builds give results
+that differ in the 7th decimal, so cross-language tests compare with a tolerance, not bit for bit.
+
+### Pin and verify what you download
+The model comes from a fixed revision hash and is checked against SHA-256 before use — like pinning a package version
+and checking a file checksum after an SFTP transfer. A truncated or tampered download is deleted, never loaded.
+
+### Never mix vector spaces
+Vectors from two models are not comparable (two different coordinate systems), the same way you would not join on
+keys from two unrelated sequences. The model name is stored with every vector and part of the change hash; the API
+refuses to search an index built with another model.
+
+### "Better model" is a hypothesis, not a fact
+The real model understood paraphrases but did not beat the lexical mock overall on 60 synthetic questions; the
+answerer's thresholds, tuned on 21 dev questions, did not transfer. Report it as measured. The fix (more data, or a
+different answer rule) has to be decided on dev, not on the test results you just saw.
+
+### Validation, then hold-out
+To choose a parameter (here the semantic weight) use a validation window **before** the hold-out, then report the
+hold-out once. A decision rule needs a minimum gain too: "better by 2 hits out of 147" is noise, and a rule without a
+threshold will happily pick noise.

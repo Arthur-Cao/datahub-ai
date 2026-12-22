@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from collections.abc import Callable
 
 DIMENSIONS = 384
 MOCK_MODEL = "mock-hash-384-v1"
@@ -85,12 +86,22 @@ class EmbeddingConfigError(Exception):
     pass
 
 
-def embedder_from_env() -> tuple[str, callable]:
-    """(model name, embed function) from EMBEDDING_PROVIDER; only `mock` is implemented in Phase 8a."""
+def mock_embed_batch(texts: list[str]) -> list[list[float]]:
+    return [mock_embed(t) for t in texts]
+
+
+def embedder_from_env() -> tuple[str, Callable[[list[str]], list[list[float]]]]:
+    """(model name, batch embed function) from EMBEDDING_PROVIDER: `mock` (Simulated) or `local` (Phase 8b)."""
     provider = os.environ.get("EMBEDDING_PROVIDER", "mock").strip().lower()
-    if provider != "mock":
-        raise EmbeddingConfigError(f"EMBEDDING_PROVIDER={provider!r} is not implemented yet (Phase 8b); use 'mock'")
-    return MOCK_MODEL, mock_embed
+    if provider == "mock":
+        return MOCK_MODEL, mock_embed_batch
+    if provider == "local":
+        from .local_model import LOCAL_MODEL, LocalEmbedder, ModelNotAvailable
+        try:
+            return LOCAL_MODEL, LocalEmbedder().embed_batch
+        except ModelNotAvailable as e:
+            raise EmbeddingConfigError(str(e)) from e
+    raise EmbeddingConfigError(f"EMBEDDING_PROVIDER={provider!r} is not supported; use 'mock' or 'local'")
 
 
 def to_pgvector(vec: list[float]) -> str:

@@ -16,8 +16,9 @@ Usage (from the repository root):
     python -m datahub_ai activity load-sample <user_activity.csv> [--no-shift] [--json]
     python -m datahub_ai activity purge [--older-than-days N] [--dry-run] [--json]
     python -m datahub_ai recommendations generate [--k 5] [--json]
-    python -m datahub_ai recommendations evaluate [--holdout-days 30] [--json]
+    python -m datahub_ai recommendations evaluate [--holdout-days 30] [--validation-days 30] [--json]
     python -m datahub_ai rag index [--json]
+    python -m datahub_ai rag model download|verify [--json]
 
 `publish` only previews what a data dictionary would change (dry run). Unity Catalog comments are
 written only by `publish-approved`, from approved governed definitions (ADR-030); only the
@@ -54,7 +55,8 @@ from datahub_ai.db import (READONLY_GROUP, WORKFLOW_GROUP, DbConfigError, DbSett
 from datahub_ai.definitions import import_definitions, record_rejected_import
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
-from datahub_ai.rag import EmbeddingConfigError, embedder_from_env, index_metadata
+from datahub_ai.rag import MOCK_MODEL, EmbeddingConfigError, embedder_from_env, index_metadata
+from datahub_ai.rag.local_model import LOCAL_MODEL, ModelNotAvailable, default_model_dir, download_model, verify_model
 from datahub_ai.recommendations import DEFAULT_K, generate_recommendations, run_evaluation
 from datahub_ai.publishing import Publisher, PublishReport, append_run_log, enqueue_unsynced, run_publish_jobs
 from datahub_ai.sync import SYNC_STATUSES, Syncer, SyncMode, entries_with_status, status_summary
@@ -329,6 +331,8 @@ def cmd_recommendations_generate(args: argparse.Namespace) -> int:
         return 0
     print(f"Recommendation run {report.run_id} (as of {report.as_of:%Y-%m-%d %H:%M %Z}): {report.recommendations} "
           f"recommendation(s) for {report.users} user(s), top {report.k}; {report.cold_start_users} cold-start user(s)")
+    print(f"  served strategy: {report.strategy}"
+          + (f" (content similarity from {report.embedding_model})" if report.embedding_model else ""))
     print(f"  by strategy: {report.by_strategy}")
     print(f"  by reason:   {report.by_reason}")
     return 0
@@ -337,7 +341,8 @@ def cmd_recommendations_generate(args: argparse.Namespace) -> int:
 def cmd_recommendations_evaluate(args: argparse.Namespace) -> int:
     with connect(_db_settings()) as conn:
         try:
-            run_id, report = run_evaluation(conn, holdout_days=args.holdout_days)
+            run_id, report = run_evaluation(conn, holdout_days=args.holdout_days,
+                                            validation_days=args.validation_days)
         except ValueError as e:
             raise ConfigError(str(e)) from e
     if args.json:
@@ -349,10 +354,40 @@ def cmd_recommendations_evaluate(args: argparse.Namespace) -> int:
           f"({report.users_without_relevant} user(s) used only recently viewed tables), {report.tables} tables")
     if report.metrics:
         columns = list(next(iter(report.metrics.values())))
-        print(f"  {'strategy':<10}" + "".join(f"{c:>13}" for c in columns))
+        print(f"  {'strategy':<11}" + "".join(f"{c:>13}" for c in columns))
         for strategy, row in report.metrics.items():
-            print(f"  {strategy:<10}" + "".join(f"{row[c]:>13.3f}" for c in columns))
+            print(f"  {strategy:<11}" + "".join(f"{row[c]:>13.3f}" for c in columns))
+    sem = report.semantic
+    if sem is None:
+        print("  SEMANTIC / HYBRID_SEM skipped: no table embeddings (run `python -m datahub_ai rag index`)")
+    elif sem.get("validationUsers"):
+        print(f"  semantic weight chosen on the validation window from {sem['validationStart'][:10]} "
+              f"({sem['validationUsers']} users, embeddings {sem.get('embeddingModel')}): HYBRID precision@3 "
+              f"{sem['hybridPrecision@3']:.3f}; HYBRID_SEM by weight {sem['grid']}; best w = {sem.get('bestWeight')}, "
+              f"minimum gain {sem.get('minGain')} -> serve {sem['serve']}; hold-out HYBRID_SEM row uses w = {sem['holdoutWeight']}")
     return 0
+
+
+def cmd_rag_model(args: argparse.Namespace) -> int:
+    model_dir = default_model_dir()
+    if args.model_command == "download":
+        try:
+            fetched = download_model(model_dir)
+        except (OSError, ModelNotAvailable) as e:      # network errors are OSErrors (URLError)
+            print(f"Model download failed: {e}", file=sys.stderr)
+            return 1
+        problems = verify_model(model_dir)
+    else:
+        fetched, problems = [], verify_model(model_dir)
+    result = {"model": LOCAL_MODEL, "dir": str(model_dir), "downloaded": fetched, "problems": problems}
+    if args.json:
+        print(json.dumps(result, indent=2))
+    elif problems:
+        print(f"Model {LOCAL_MODEL} in {model_dir}: {'; '.join(problems)}", file=sys.stderr)
+    else:
+        print(f"Model {LOCAL_MODEL} in {model_dir}: OK (pinned checksums verified"
+              + (f"; downloaded {', '.join(fetched)})" if fetched else ")"))
+    return 1 if problems else 0
 
 
 def cmd_rag_index(args: argparse.Namespace) -> int:
@@ -365,7 +400,8 @@ def cmd_rag_index(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
     else:
-        print(f"Metadata index ({report.model}, [Simulated] lexical embeddings): {report.chunks} chunk(s) - "
+        kind = "[Simulated] lexical embeddings" if report.model == MOCK_MODEL else "local sentence-embedding model"
+        print(f"Metadata index ({report.model}, {kind}): {report.chunks} chunk(s) - "
               f"{report.inserted} inserted, {report.updated} re-embedded, {report.unchanged} unchanged, "
               f"{report.deleted} deleted" + ("; HNSW index rebuilt" if report.index_rebuilt else ""))
     return 0
@@ -516,14 +552,23 @@ def build_parser() -> argparse.ArgumentParser:
     rg.set_defaults(func=cmd_recommendations_generate)
     rv = rc.add_parser("evaluate", help="offline evaluation with a time-based hold-out (Precision/Recall@K)")
     rv.add_argument("--holdout-days", type=int, default=30, help="days at the end used as the test window")
+    rv.add_argument("--validation-days", type=int, default=30,
+                    help="days before the hold-out used to choose the semantic weight (Phase 8b)")
     rv.add_argument("--json", action="store_true", help="machine-readable output")
     rv.set_defaults(func=cmd_recommendations_evaluate)
 
-    rg_ = sub.add_parser("rag", help="metadata assistant index (Phase 8a)").add_subparsers(
+    rg_ = sub.add_parser("rag", help="metadata assistant index and model (Phase 8)").add_subparsers(
         dest="rag_command", required=True)
     ri = rg_.add_parser("index", help="build/refresh chunks and embeddings (incremental; deletes stale ones)")
     ri.add_argument("--json", action="store_true", help="machine-readable output")
     ri.set_defaults(func=cmd_rag_index)
+    rm = rg_.add_parser("model", help="local embedding model files (Phase 8b)").add_subparsers(
+        dest="model_command", required=True)
+    for name, text in (("download", "download the pinned model files (~90 MB) and verify their checksums"),
+                       ("verify", "check that the model files are present and match the pinned checksums")):
+        mp = rm.add_parser(name, help=text)
+        mp.add_argument("--json", action="store_true", help="machine-readable output")
+        mp.set_defaults(func=cmd_rag_model)
 
     d = sub.add_parser("definitions", help="governed business definitions (master data)").add_subparsers(
         dest="definitions_command", required=True)

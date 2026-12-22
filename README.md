@@ -22,7 +22,7 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 5 | Authentication, approval workflow, audit | Complete — sign-in, roles and audit log (5a), change requests and approval (5b), publishing approved definitions through a job queue to the Simulated provider (5c) |
 | 6 | User behaviour tracking | Complete — tracking API, recently viewed, popular datasets, sample activity, retention purge |
 | 7 | Recommendation engine | Complete — rules + item-item CF hybrid, cold start, time-split evaluation ([EVALUATION.md](docs/EVALUATION.md)); semantic stage planned (Phase 8b) |
-| 8 | Generative AI metadata assistant (RAG) | 8a complete — permission-filtered pgvector retrieval, citations, evaluation on 60 questions with 0 leaks; embedding and answerer are Simulated mocks. 8b (real local model, optional local LLM) planned |
+| 8 | Generative AI metadata assistant (RAG) | Complete — permission-filtered pgvector retrieval, citations, evaluation on 60 questions with 0 leaks (8a); optional local embedding model all-MiniLM-L6-v2 in Python and Node.js, semantic recommendation stage evaluated (8b). The default embedding and the answerer are Simulated mocks; a local LLM is optional future work |
 | 9 | Testing, CI/CD, packaging, portfolio material | Planned |
 
 Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
@@ -98,6 +98,9 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai recommendations generate     # optional: "Recommended for you" (needs activity)
 .\.venv\Scripts\python -m datahub_ai recommendations evaluate     # optional: Precision/Recall@K on a time hold-out
 .\.venv\Scripts\python -m datahub_ai rag index                    # Assistant: index metadata (re-run after changes)
+# Optional, real local embedding model (~90 MB, free, offline afterwards): set EMBEDDING_PROVIDER=local in .env, then
+.\.venv\Scripts\python -m datahub_ai rag model download
+.\.venv\Scripts\python -m datahub_ai rag index                    # re-embeds every chunk with the new model
 npm run rag:eval -w api                       # optional: assistant evaluation on dataset F (docs/EVALUATION.md)
 npm install
 npm run dev                                   # open http://127.0.0.1:5173 and sign in, e.g. as jill.rhodes
@@ -125,7 +128,7 @@ datahub_ai/auth/          Password hashing, user loading
 datahub_ai/workflow/      Sample change-request loader
 datahub_ai/activity/      Sample behaviour loader and retention purge
 datahub_ai/recommendations/  Rule + item-CF hybrid recommender, time-split evaluation, batch writer
-datahub_ai/rag/           Metadata chunks, mock embedding (Simulated), incremental pgvector index
+datahub_ai/rag/           Metadata chunks, mock (Simulated) or local ONNX embedding, incremental pgvector index
 datahub_ai/cli.py         python -m datahub_ai validate | publish | publish-approved | publish-jobs | db | definitions |
                           sync | reconcile | users | change-requests | activity | recommendations
 api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs, activity, recommendations; tests, benchmark

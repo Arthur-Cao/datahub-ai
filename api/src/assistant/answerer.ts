@@ -20,7 +20,10 @@ export interface RetrievedChunk {
 }
 
 export interface AnswerParams { minScore: number; margin: number; clarifyTables: number }
+/** Tuned for the mock embedding (Phase 8a). */
 export const DEFAULT_PARAMS: AnswerParams = { minScore: 0.425, margin: 0.16, clarifyTables: 3 };
+/** Tuned for all-MiniLM-L6-v2 (Phase 8b), on the dev split only. */
+export const LOCAL_MODEL_PARAMS: AnswerParams = { minScore: 0.425, margin: 0.16, clarifyTables: 4 };
 export const MAX_CITATIONS = 3;
 export const MAX_CANDIDATES = 5;
 

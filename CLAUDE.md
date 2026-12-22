@@ -92,13 +92,19 @@ explain it in technical interviews.
   Answers come only from retrieved chunks, with citations; the question text is never stored. The Python and TypeScript
   mock embedders must stay identical (`tests/fixtures/mock_embedding_vectors.json`; regenerate it from Python when the
   embedder changes). Tune answerer parameters on the dataset-F dev split only; the API suite asserts 0 leaks.
+- Local embedding model (ADR-034): files only from the pinned revision with verified SHA-256 (`rag model download`,
+  git-ignored `models/`); never mix vector spaces (model name per chunk; API 503 on mismatch). Regenerate
+  `tests/fixtures/local_embedding_vectors.json` with `python -m scripts.rag.make_local_fixture` if the model changes.
+  Local-model tests skip when the files are absent. Choose recommendation weights on a validation window, never the
+  hold-out.
 - API test files run in alphabetical order (custom sequencer): `workflow.test.ts` changes definitions and runs last.
 - Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
   (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.
 - `MetadataProvider` interface: `mock` (local file-based UC simulation) now; `databricks` later.
 - PostgreSQL + pgvector run in Docker locally; the application itself is containerised only in Phase 9.
-- Embedding model and LLM provider are configurable; `mock` providers are the development default.
+- Embedding model and LLM provider are configurable; `mock` providers are the development default
+  (`EMBEDDING_PROVIDER=local` = all-MiniLM-L6-v2 via ONNX, Phase 8b).
 - See `docs/ARCHITECTURE.md` and `docs/DECISIONS.md`.
 
 ## Environment (Windows)
@@ -144,7 +150,8 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai activity purge [--older-than-days 365] [--dry-run]              # retention
 .\.venv\Scripts\python -m datahub_ai recommendations generate [--k 5]          # replace served recommendations
 .\.venv\Scripts\python -m datahub_ai recommendations evaluate [--holdout-days 30]   # docs/EVALUATION.md
-.\.venv\Scripts\python -m datahub_ai rag index [--json]                     # incremental assistant index (mock embedding)
+.\.venv\Scripts\python -m datahub_ai rag model download|verify             # local model files (~90 MB, pinned, verified)
+.\.venv\Scripts\python -m datahub_ai rag index [--json]                     # incremental assistant index (EMBEDDING_PROVIDER)
 npm run rag:eval -w api [-- --tune|--json]     # assistant evaluation on dataset F (tune on dev only)
 
 # Node.js workspaces at the repo root: api/ (http://127.0.0.1:3000) and web/ (http://127.0.0.1:5173)

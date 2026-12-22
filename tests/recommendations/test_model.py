@@ -153,3 +153,65 @@ def test_evaluate_rejects_empty_behaviour():
         evaluate(events(), users(("A", "S")), TABLES)
     with pytest.raises(ValueError, match="at least 1"):
         evaluate(events(("A", "VIEW_TABLE", T1, 1)), users(("A", "S")), TABLES, holdout_days=0)
+
+
+# --- Phase 8b: content similarity (SEMANTIC, HYBRID_SEM) ---------------------------------------------------------
+
+VECTORS = {T1: [1.0, 0.0], T2: [0.0, 1.0], T3: [0.8, 0.6], T4: [-1.0, 0.0]}     # T3 is close to T1, T4 opposite
+
+
+def test_content_similarity_by_hand():
+    from datahub_ai.recommendations.model import content_similarity
+    E = content_similarity([T1, T2, T3, T4, "c.x.no_vector"], VECTORS)
+    assert E[0, 2] == pytest.approx(0.8) and E[1, 2] == pytest.approx(0.6)
+    assert E[0, 3] == 0                                           # negative similarity clipped to 0
+    assert E[0, 0] == 0 and not E[4].any()                        # diagonal; a table without a vector
+    assert np.allclose(E, E.T)
+
+
+def test_semantic_recommends_content_similar_tables_and_names_the_source():
+    ctx = build_context(events(("U1", "VIEW_TABLE", T1, 20)), users(("U1", "Sales")), TABLES, AS_OF,
+                        table_vectors=VECTORS)
+    first = recommend(ctx, "SEMANTIC", k=1)["U1"][0]
+    assert (first.table, first.strategy, first.reason_code, first.reason_table) == (T3, "SEMANTIC", "SIMILAR_CONTENT", T1)
+
+
+def test_hybrid_sem_blends_and_falls_back_to_hybrid_at_weight_zero():
+    ctx = build_context(events(("U1", "VIEW_TABLE", T1, 20), ("U2", "VIEW_TABLE", T1, 20), ("U2", "VIEW_TABLE", T2, 20)),
+                        users(("U1", "Sales"), ("U2", "Sales")), TABLES, AS_OF, table_vectors=VECTORS)
+    hybrid, _ = score_matrix(ctx, "HYBRID")
+    assert np.allclose(score_matrix(ctx, "HYBRID_SEM", semantic_weight=0.0)[0], hybrid)
+    blended, _ = score_matrix(ctx, "HYBRID_SEM", semantic_weight=0.5)
+    sem, _ = score_matrix(ctx, "SEMANTIC")
+    assert np.allclose(blended, 0.5 * hybrid + 0.5 * sem)
+
+
+def test_semantic_strategies_need_embeddings():
+    ctx = build_context(events(("U1", "VIEW_TABLE", T1, 20)), users(("U1", "Sales")), TABLES, AS_OF)
+    with pytest.raises(ValueError, match="needs table embeddings"):
+        recommend(ctx, "SEMANTIC")
+
+
+def test_evaluation_chooses_the_weight_on_the_validation_window_only():
+    # Behaviour: content-driven. Each user views T1 early, then the content-similar T3 later.
+    rows = []
+    for i in range(6):
+        u = f"U{i}"
+        rows += [(u, "VIEW_TABLE", T1, 100), (u, "VIEW_TABLE", T1, 75), (u, "VIEW_TABLE", T3, 55), (u, "VIEW_TABLE", T3, 5)]
+    us = users(*[(f"U{i}", "Sales") for i in range(6)])
+    plain = evaluate(events(*rows), us, TABLES, holdout_days=30, ks=(1,))
+    assert plain.semantic is None and "SEMANTIC" not in plain.metrics           # no embeddings: skipped
+    report = evaluate(events(*rows), us, TABLES, holdout_days=30, ks=(1,), table_vectors=VECTORS, validation_days=30)
+    sem = report.semantic
+    assert sem["validationStart"] < report.cut.isoformat()                      # validation ends where the hold-out starts
+    assert set(sem["grid"]) == {"0.1", "0.2", "0.3", "0.4", "0.5"}
+    assert {"HYBRID", "SEMANTIC", "HYBRID_SEM"} <= set(report.metrics)
+
+
+def test_semantic_is_served_only_with_the_minimum_validation_gain():
+    from datahub_ai.recommendations.evaluation import serve_decision
+    grid = {"0.1": 0.36, "0.2": 0.36, "0.3": 0.33, "0.4": 0.36, "0.5": 0.374}
+    assert serve_decision(0.360, grid) == (0.5, "HYBRID")          # +0.014: below the 0.02 minimum gain
+    assert serve_decision(0.350, grid) == (0.5, "HYBRID_SEM")      # +0.024
+    assert serve_decision(0.354, grid) == (0.5, "HYBRID_SEM")      # exactly +0.02 counts
+    assert serve_decision(0.40, {k: 0.38 for k in grid}) == (0.1, "HYBRID")   # ties go to the smaller weight

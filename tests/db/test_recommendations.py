@@ -1,4 +1,4 @@
-"""Recommendation batch job against PostgreSQL (migration 013): generate, replace, evaluate, constraints."""
+"""Recommendation batch job against PostgreSQL (migrations 013, 015): generate, replace, evaluate, constraints."""
 
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ from datahub_ai.auth import INSECURE_FAST_COST, load_users, read_users_csv
 from datahub_ai.db import connect
 from datahub_ai.definitions import import_definitions
 from datahub_ai.ingestion import validate_dictionary
+from datahub_ai.rag import MOCK_MODEL, index_metadata, mock_embed_batch
 from datahub_ai.recommendations import generate_recommendations, run_evaluation
+from datahub_ai.recommendations.store import load_table_vectors
 from datahub_ai.recommendations.model import EXCLUDE_RECENT_DAYS
 from datahub_ai.sync import Syncer, SyncMode
 
@@ -99,7 +101,8 @@ def test_without_behaviour_everyone_gets_popular_or_nothing_breaks(db, pg_settin
         generate_recommendations(db, k=0)
 
 
-@pytest.mark.parametrize("reason", [("SIMILAR_TO_VIEWED", None, None), ("POPULAR_OVERALL", "c.s.t", None),
+@pytest.mark.parametrize("reason", [("SIMILAR_TO_VIEWED", None, None), ("SIMILAR_CONTENT", None, None),
+                                    ("POPULAR_OVERALL", "c.s.t", None),
                                     ("POPULAR_IN_DOMAIN", None, None), ("POPULAR_OVERALL", None, "Sales")])
 def test_reason_fields_must_match_the_reason_code(activity_db, reason):
     (run_id,) = activity_db.execute("INSERT INTO recommendation_runs (kind, as_of) VALUES ('GENERATE', now()) "
@@ -109,3 +112,32 @@ def test_reason_fields_must_match_the_reason_code(activity_db, reason):
             "INSERT INTO recommendation_results (run_id, user_id, rank, catalog_name, schema_name, table_name, score, "
             "strategy, reason_code, reason_table, reason_domain) VALUES (%s, 'U001', 1, 'c', 's', 't', 0.5, 'RULE', "
             "%s, %s, %s)", (run_id, *reason))
+
+
+def test_semantic_reason_is_accepted_with_its_source_table(activity_db):
+    (run_id,) = activity_db.execute("INSERT INTO recommendation_runs (kind, as_of) VALUES ('GENERATE', now()) "
+                                    "RETURNING run_id").fetchone()
+    activity_db.execute(
+        "INSERT INTO recommendation_results (run_id, user_id, rank, catalog_name, schema_name, table_name, score, "
+        "strategy, reason_code, reason_table) VALUES (%s, 'U001', 1, 'c', 's', 't', 0.5, 'SEMANTIC', "
+        "'SIMILAR_CONTENT', 'c.s.other')", (run_id,))
+
+
+def test_table_vectors_come_from_one_model_only(activity_db):
+    assert load_table_vectors(activity_db) == (None, {})                     # no index yet
+    index_metadata(activity_db, MOCK_MODEL, mock_embed_batch)
+    model, vectors = load_table_vectors(activity_db)
+    assert model == MOCK_MODEL and len(vectors) == 16 and all(len(v) == 384 for v in vectors.values())
+    activity_db.execute("UPDATE metadata_chunks SET embedding_model = 'other' WHERE full_name = "
+                        "(SELECT min(full_name) FROM metadata_chunks WHERE object_type = 'TABLE')")
+    assert load_table_vectors(activity_db) == (None, {})                     # mixed models: never compared
+
+
+def test_evaluation_reports_the_semantic_stage_when_embeddings_exist(activity_db):
+    index_metadata(activity_db, MOCK_MODEL, mock_embed_batch)
+    _, report = run_evaluation(activity_db, holdout_days=30)
+    assert {"SEMANTIC", "HYBRID_SEM"} <= set(report.metrics)
+    assert report.semantic["embeddingModel"] == MOCK_MODEL and report.semantic["validationUsers"] > 0
+    assert report.semantic["serve"] in ("HYBRID", "HYBRID_SEM")
+    generated = generate_recommendations(activity_db, k=5)
+    assert generated.strategy == "HYBRID"                                   # SERVED_STRATEGY (validation decision)

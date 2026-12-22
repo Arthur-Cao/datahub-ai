@@ -86,8 +86,11 @@ export function AssistantPage() {
             </div>
           )}
           <p className="border-t border-slate-100 pt-2 text-xs text-slate-500">
-            <strong>Simulated</strong>: lexical mock embeddings ({ask.data.embeddingModel}) and an extractive answerer
-            ({ask.data.answerer}) that quotes approved definitions; no language model is used.
+            {ask.data.embeddingModel.startsWith("mock")
+              ? <><strong>Simulated</strong>: lexical mock embeddings ({ask.data.embeddingModel})</>
+              : <>Search: {ask.data.embeddingLabel.toLowerCase()} ({ask.data.embeddingModel}), running locally</>}
+            {" "}and an extractive answerer ({ask.data.answerer}, <strong>simulated</strong>) that quotes approved
+            definitions; no language model writes the answer.
           </p>
         </section>
       )}

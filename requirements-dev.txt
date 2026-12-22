@@ -9,3 +9,5 @@ pytest==9.2.0
 sqlglot==30.41.0  # Phase 1: parses generated Databricks SQL in tests (syntax check, no execution)
 psycopg[binary]==3.3.10  # Phase 3: PostgreSQL driver (parameterised queries); binary wheel bundles libpq
 python-dotenv==1.2.4     # Phase 3: loads local settings from the git-ignored .env file
+onnxruntime==1.32.0      # Phase 8b: runs the local embedding model (ONNX); CPU only, no network at run time
+tokenizers==0.23.3       # Phase 8b: the model's WordPiece tokenizer (pulls in huggingface_hub, which we do not call)

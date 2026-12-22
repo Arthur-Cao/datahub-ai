@@ -12,6 +12,7 @@
  */
 import type { AddressInfo } from "node:net";
 import { createApp } from "../src/app.js";
+import { embedderFor } from "../src/assistant/embedder.js";
 import { loadConfig, loadDotEnv } from "../src/config.js";
 import { createDatabase, createPool } from "../src/db.js";
 import { buildSearchQueries } from "../src/queries/catalog.js";
@@ -23,6 +24,8 @@ const WARMUP_ROUNDS = 5;
 loadDotEnv();
 const benchDb = process.env.POSTGRES_BENCH_DB?.trim() || "datahub_bench";
 const config = loadConfig({ ...process.env, POSTGRES_DB: benchDb });
+// EMBEDDING_PROVIDER=local measures the real model (the bench index must be built with it).
+const embedder = embedderFor(config.assistant.embeddingProvider, config.assistant.modelDir);
 const BENCH_USER = "bench.reader";          // created by scripts/bench/seed_bench_db.py
 
 interface Mode { name: string; pgOptions?: string }
@@ -41,7 +44,7 @@ type Scenario = [string, string, unknown?];
 
 async function runMode(mode: Mode, scenarios: Scenario[]) {
   const pool = createDatabase(config.db, { pgOptions: mode.pgOptions });
-  const app = createApp({ db: pool, log: () => {} });
+  const app = createApp({ db: pool, log: () => {}, embedder });
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((r) => server.once("listening", () => r()));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -107,7 +110,8 @@ async function main() {
     ["assistant: nothing similar", "/api/assistant/ask", { question: "zzqxv quokka telemetry" }],
   ];
 
-  console.log(`# Search benchmark\n\nDatabase: ${benchDb} (${objects} objects), ${ROUNDS} measured rounds x ` +
+  console.log(`# Search benchmark\n\nDatabase: ${benchDb} (${objects} objects), assistant embeddings ${embedder.model}, ` +
+              `${ROUNDS} measured rounds x ` +
               `${scenarios.length} scenarios per mode, sequential, after ${WARMUP_ROUNDS} warm-up rounds.\n`);
   for (const mode of MODES) {
     const { times, explain } = await runMode(mode, scenarios);
