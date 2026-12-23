@@ -1,0 +1,52 @@
+employee_id,user_id,full_name,email,department,job_title,reports_to,is_department_head
+E000,,Morgan Hale,ceo@datahub-demo.example.com,Executive,Chief Executive Officer,,True
+E001,U001,Danielle Johnson,danielle.johnson@datahub-demo.example.com,Data & Analytics,"Data Engineer, Data & Analytics",E029,False
+E002,U002,Joshua Walker,joshua.walker@datahub-demo.example.com,Data & Analytics,"Data Engineer, Data & Analytics",E029,False
+E003,U003,Jill Rhodes,jill.rhodes@datahub-demo.example.com,Supply Chain,"Business User, Supply Chain",E049,False
+E004,U004,Patricia Miller,patricia.miller@datahub-demo.example.com,Finance,"Business User, Finance",E039,False
+E005,U005,Robert Robinson,robert.robinson@datahub-demo.example.com,Sales,"Business User, Sales",E046,False
+E006,U006,William Gonzalez,william.gonzalez@datahub-demo.example.com,Finance,"Business User, Finance",E039,False
+E007,U007,Debra Gardner,debra.gardner@datahub-demo.example.com,Marketing,"Business User, Marketing",E038,False
+E008,U008,Jeffrey Lawrence,jeffrey.lawrence@datahub-demo.example.com,Logistics,"Business User, Logistics",E045,False
+E009,U009,Lisa Smith,lisa.smith@datahub-demo.example.com,Supply Chain,"Business User, Supply Chain",E049,False
+E010,U010,Linda Wolfe,linda.wolfe@datahub-demo.example.com,Data Governance,"Data Governance Officer, Data Governance",E030,False
+E011,U011,Matthew Moore,matthew.moore@datahub-demo.example.com,IT,"Administrator, IT",E043,False
+E012,U012,Susan Rogers,susan.rogers@datahub-demo.example.com,Logistics,"Business User, Logistics",E045,False
+E013,U013,Christopher Davis,christopher.davis@datahub-demo.example.com,Product,"Business User, Product",E019,False
+E014,U014,Melanie Munoz,melanie.munoz@datahub-demo.example.com,Supply Chain,"Business User, Supply Chain",E049,False
+E015,U015,Lindsay Blair,lindsay.blair@datahub-demo.example.com,Data & Analytics,"Data Engineer, Data & Analytics",E029,False
+E016,U016,Amanda Dudley,amanda.dudley@datahub-demo.example.com,Marketing,"Business User, Marketing",E038,False
+E017,U017,Nicholas Arnold,nicholas.arnold@datahub-demo.example.com,Data & Analytics,"Data Engineer, Data & Analytics",E029,False
+E018,U018,Maria Montgomery,maria.montgomery@datahub-demo.example.com,Product,"Business User, Product",E019,False
+E019,U019,Michelle Ray,michelle.ray@datahub-demo.example.com,Product,Head of Product,E000,True
+E020,U020,Janet Williams,janet.williams@datahub-demo.example.com,Data Governance,"Data Governance Officer, Data Governance",E030,False
+E021,U021,Jeremy Roberts,jeremy.roberts@datahub-demo.example.com,Sales,"Business User, Sales",E046,False
+E022,U022,Jesse Garcia,jesse.garcia@datahub-demo.example.com,Customer Service,"Business User, Customer Service",E048,False
+E023,U023,Cynthia Diaz,cynthia.diaz@datahub-demo.example.com,Data & Analytics,"Data Engineer, Data & Analytics",E029,False
+E024,U024,Mitchell Clark,mitchell.clark@datahub-demo.example.com,IT,"Administrator, IT",E043,False
+E025,U025,Joseph Zuniga,joseph.zuniga@datahub-demo.example.com,Finance,"Business User, Finance",E039,False
+E026,U026,Deborah Lynch,deborah.lynch@datahub-demo.example.com,Data Governance,"Data Governance Officer, Data Governance",E030,False
+E027,U027,George Daniel,george.daniel@datahub-demo.example.com,Data Governance,"Data Governance Officer, Data Governance",E030,False
+E028,U028,Frank Gray,frank.gray@datahub-demo.example.com,Data & Analytics,"Data Engineer, Data & Analytics",E029,False
+E029,U029,Veronica Bowman,veronica.bowman@datahub-demo.example.com,Data & Analytics,"Team Lead, Data & Analytics",E036,False
+E030,U030,Angela Cohen,angela.cohen@datahub-demo.example.com,Data Governance,"Team Lead, Data Governance",E034,False
+E031,U031,Megan Parsons,megan.parsons@datahub-demo.example.com,Finance,"Business User, Finance",E039,False
+E032,U032,Antonio Stewart,antonio.stewart@datahub-demo.example.com,Marketing,"Business User, Marketing",E038,False
+E033,U033,Jason Hahn,jason.hahn@datahub-demo.example.com,Marketing,"Business User, Marketing",E038,False
+E034,U034,Nancy Edwards,nancy.edwards@datahub-demo.example.com,Data Governance,Head of Data Governance,E000,True
+E035,U035,Diana Foster,diana.foster@datahub-demo.example.com,Logistics,"Business User, Logistics",E045,False
+E036,U036,Robin Ellis,robin.ellis@datahub-demo.example.com,Data & Analytics,Head of Data & Analytics,E000,True
+E037,U037,John Hoffman,john.hoffman@datahub-demo.example.com,Customer Service,"Business User, Customer Service",E048,False
+E038,U038,Jose Richards,jose.richards@datahub-demo.example.com,Marketing,"Team Lead, Marketing",E041,False
+E039,U039,Rachael Ross,rachael.ross@datahub-demo.example.com,Finance,"Team Lead, Finance",E050,False
+E040,U040,Whitney Hicks,whitney.hicks@datahub-demo.example.com,IT,"Administrator, IT",E043,False
+E041,U041,Brandon Rodriguez,brandon.rodriguez@datahub-demo.example.com,Marketing,Head of Marketing,E000,True
+E042,U042,Courtney Conner,courtney.conner@datahub-demo.example.com,Sales,"Business User, Sales",E046,False
+E043,U043,Bryan James,bryan.james@datahub-demo.example.com,IT,Head of IT,E000,True
+E044,U044,Wendy Rice,wendy.rice@datahub-demo.example.com,Customer Service,"Business User, Customer Service",E048,False
+E045,U045,Tasha Valencia,tasha.valencia@datahub-demo.example.com,Logistics,Head of Logistics,E049,True
+E046,U046,Alexander Le,alexander.le@datahub-demo.example.com,Sales,"Team Lead, Sales",E047,False
+E047,U047,Erin Herrera,erin.herrera@datahub-demo.example.com,Sales,Head of Sales,E000,True
+E048,U048,Daniel Graham,daniel.graham@datahub-demo.example.com,Customer Service,Head of Customer Service,E000,True
+E049,U049,Shawn Mckay,shawn.mckay@datahub-demo.example.com,Supply Chain,Head of Supply Chain,E000,True
+E050,U050,Vincent White,vincent.white@datahub-demo.example.com,Finance,Head of Finance,E000,True

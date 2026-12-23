@@ -74,8 +74,8 @@ export interface CurrentUser {
 }
 
 /** Change requests (mirrors api/src/workflow/service.ts). */
-export const REQUEST_STATUSES = ["DRAFT", "PENDING_APPROVAL", "APPROVED", "REJECTED", "WITHDRAWN",
-                                 "PUBLISHING", "PUBLISHED", "PUBLISH_FAILED"] as const;
+export const REQUEST_STATUSES = ["DRAFT", "PENDING_HOD_APPROVAL", "PENDING_APPROVAL", "APPROVED", "REJECTED",
+                                 "WITHDRAWN", "PUBLISHING", "PUBLISHED", "PUBLISH_FAILED"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export type RequestAction = "edit" | "submit" | "withdraw" | "approve" | "reject";
 
@@ -107,6 +107,8 @@ export interface ChangeRequest {
   submittedAt: string | null;
   reviewedAt: string | null;
   allowedActions: RequestAction[];
+  /** Head-of-department stage (ADR-040): username null when the request skipped it (top of the organisation). */
+  hod: { username: string | null; routing: HodRouting | null; approvedAt: string | null; comment: string | null };
   publishJob: { jobId: number; status: PublishJobStatus; definitionVersion: number; attempts: number;
                 lastError: string | null; createdAt: string; finishedAt: string | null } | null;
   history: Array<{ fromStatus: RequestStatus | null; toStatus: RequestStatus; actor: string | null;
@@ -121,6 +123,7 @@ export interface RequestSummary {
   version: number;
   requester: string;
   reviewer: string | null;
+  hod: string | null;
   createdAt: string;
   submittedAt: string | null;
   reviewedAt: string | null;
@@ -128,9 +131,17 @@ export interface RequestSummary {
 
 export interface RequestList { items: RequestSummary[]; total: number; page: number; pageSize: number }
 
-/** GET /api/notifications (ADR-039): derived from the review queue; null for roles that cannot review. */
+export type HodRouting = "DEPARTMENT_HEAD" | "NEXT_HEAD_UP" | "TOP_OF_ORGANISATION";
+export type RequestScope = "mine" | "hod" | "review" | "all";
+
+/**
+ * GET /api/notifications (ADR-039, ADR-040), derived from the queues: hodQueue for everyone (requests waiting for
+ * me as head of department), reviewQueue for Data Governance Officers only (null otherwise).
+ */
+export interface QueueCount { pending: number; oldestSubmittedAt: string | null }
 export interface Notifications {
-  reviewQueue: { pending: number; oldestSubmittedAt: string | null } | null;
+  hodQueue: QueueCount;
+  reviewQueue: QueueCount | null;
 }
 
 /** Publish jobs (mirrors api/src/publishing/routes.ts). */

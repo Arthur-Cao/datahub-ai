@@ -10,7 +10,7 @@ import argparse
 import hashlib
 from pathlib import Path
 
-from . import gen_activity, gen_approvals, gen_dictionary, gen_rag_eval, gen_users, gen_validation_cases
+from . import gen_activity, gen_approvals, gen_dictionary, gen_hr, gen_rag_eval, gen_users, gen_validation_cases
 from .common import DEFAULT_SEED
 
 
@@ -20,6 +20,7 @@ def generate_all(seed: int, output_dir: Path) -> list[Path]:
     return [
         gen_dictionary.generate(output_dir),
         users_path,
+        gen_hr.generate(users, output_dir),
         gen_activity.generate(seed, users, output_dir),
         gen_approvals.generate(seed, users, output_dir),
         gen_validation_cases.generate(output_dir),

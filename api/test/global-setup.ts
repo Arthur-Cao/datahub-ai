@@ -3,7 +3,7 @@
  *
  *   reset schema (owner) -> db migrate -> db create-api-role -> sync --mode full (simulated UC)
  *   -> definitions import (baseline) -> definitions import (4 modified definitions => DRIFTED)
- *   -> users load (50 synthetic users, password TEST_PASSWORD, cheap hash parameters for speed) -> rag index
+ *   -> users load (50 synthetic users, password TEST_PASSWORD, cheap hash parameters for speed) -> hr load -> rag index
  *
  * Uses POSTGRES_TEST_DB (never the application database). Needs the PostgreSQL container and the Python venv.
  * Do not run the Python and API test suites at the same time: both reset this database.
@@ -55,6 +55,7 @@ export default async function setup(): Promise<() => void> {
   run("-m", "datahub_ai", "--mock-snapshot", snapshot, "definitions", "import",
       "sample_data/validation_cases/valid_modified_comments.xlsx");
   run("-m", "datahub_ai", "users", "load", "sample_data/users.csv", "--insecure-fast-hash");
+  run("-m", "datahub_ai", "hr", "load", "sample_data/hr_employees.csv");
   run("-m", "datahub_ai", "rag", "index");
 
   return () => rmSync(tmp, { recursive: true, force: true });

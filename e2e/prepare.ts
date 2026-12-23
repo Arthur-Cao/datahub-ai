@@ -2,7 +2,7 @@
  * Rebuild the E2E database the way production data is produced: by the Python jobs (as api/test/global-setup.ts).
  *
  *   reset schema -> db migrate -> db create-api-role -> sync (simulated UC, temporary snapshot) -> definitions import
- *   -> users load (cheap hash, E2E password) -> sample activity -> recommendations generate -> rag index
+ *   -> users load (cheap hash, E2E password) -> hr load -> sample activity -> recommendations generate -> rag index
  *
  * Uses POSTGRES_E2E_DB (default datahub_e2e), never the application or API-test database. Needs the PostgreSQL
  * container and the Python venv. Run by `npm run test:e2e` before Playwright starts: Playwright launches its
@@ -51,6 +51,7 @@ async function prepare(): Promise<void> {
   cli("sync", "--mode", "full");
   cli("definitions", "import", "sample_data/data_dictionary.xlsx");
   cli("users", "load", "sample_data/users.csv", "--insecure-fast-hash");
+  cli("hr", "load", "sample_data/hr_employees.csv");
   cli("activity", "load-sample", "sample_data/user_activity.csv");
   cli("recommendations", "generate");
   cli("rag", "index");

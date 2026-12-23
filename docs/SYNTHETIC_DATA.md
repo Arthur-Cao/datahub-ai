@@ -35,6 +35,7 @@ derived as the highest classification of its columns.
 |---|---|---|
 | A | `data_dictionary.xlsx` | Sheets `tables` (16 rows), `columns` (233 rows), `instructions` |
 | B | `users.csv` | 50 users: 32 Business Users (7 departments), 8 Data Engineers, 6 Data Governance Officers, 4 Administrators |
+| B2 | `hr_employees.csv` | HR hierarchy derived from `users.csv` (Phase 10a): 51 employees (the 50 users + a CEO without a portal account), one head per department (the highest user id), a team lead in departments of 5 or more, Logistics' head reports to Supply Chain's head; every other head reports to the CEO |
 | C | `user_activity.csv` | ~10,000 events over 180 days: SEARCH, VIEW_TABLE, VIEW_COLUMN, CLICK_RECOMMENDATION |
 | D | `approval_requests.csv` | 100 change requests: 7 DRAFT, 25 PENDING_APPROVAL, 15 APPROVED, 15 REJECTED, 30 PUBLISHED, 8 PUBLISH_FAILED |
 | E | `validation_cases/*.xlsx` + `expected_results.json` | 4 valid + 9 invalid dictionary files with expected errors |

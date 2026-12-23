@@ -65,6 +65,7 @@ docker compose up -d --wait                                   # PostgreSQL only
 .\.venv\Scripts\python -m datahub_ai sync --mode full
 .\.venv\Scripts\python -m datahub_ai definitions import sample_data\data_dictionary.xlsx
 .\.venv\Scripts\python -m datahub_ai users load sample_data\users.csv
+.\.venv\Scripts\python -m datahub_ai hr load sample_data\hr_employees.csv
 .\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data\approval_requests.csv
 .\.venv\Scripts\python -m datahub_ai activity load-sample sample_data\user_activity.csv
 .\.venv\Scripts\python -m datahub_ai recommendations generate

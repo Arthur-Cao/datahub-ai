@@ -32,7 +32,7 @@ Actors:
 |---|---|---|---|
 | FR1 | Metadata catalog | Browse catalogs/schemas/tables/columns; search names and definitions; filter by domain, schema, sensitivity; show ownership and last sync time; list objects missing definitions; pagination + indexes | BP1, BP2, BP7 |
 | FR2 | Data dictionary ingestion | Upload Excel; validate format, required fields, duplicates, existence, data types; compare with current UC comments; preview changes; error report; never publish unapproved changes | BP3 |
-| FR3 | Approval workflow | States `DRAFT → PENDING_APPROVAL → APPROVED/REJECTED`, then `APPROVED → PUBLISHING → PUBLISHED/PUBLISH_FAILED`; RBAC; comments; history; retry failed publishing; audit trail; transactions and concurrency control | BP4 |
+| FR3 | Approval workflow | States `DRAFT → PENDING_HOD_APPROVAL → PENDING_APPROVAL → APPROVED/REJECTED` (head of department from the HR hierarchy first, Phase 10a, ADR-040), then `APPROVED → PUBLISHING → PUBLISHED/PUBLISH_FAILED`; RBAC; comments; history; retry failed publishing; audit trail; transactions and concurrency control | BP4 |
 | FR4 | UC publishing | Python/PySpark pipeline using `COMMENT ON TABLE/COLUMN`; safe identifiers; string escaping; validation before execution; skip unchanged; retries; logging; result reporting; idempotent | BP3, BP4 |
 | FR5 | Metadata synchronisation | Extract from UC information_schema/APIs; full + incremental (snapshot/hash) load; upsert; deleted-object handling; reconciliation; mass-deletion safeguard; sync logging; last-success tracking | BP7 |
 | FR6 | Behaviour tracking | Capture searches, table/column views, recommendation clicks via API; identity from session; minimal data | BP5 |

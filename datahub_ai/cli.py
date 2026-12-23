@@ -12,6 +12,7 @@ Usage (from the repository root):
     python -m datahub_ai reconcile [--show STATUS ...] [--json]
     python -m datahub_ai users load <users.csv> [--reset-passwords] [--insecure-fast-hash]
     python -m datahub_ai users set-password <username> [--password-stdin]
+    python -m datahub_ai hr load <hr_employees.csv> [--json]   # simulated HR feed (HOD hierarchy)
     python -m datahub_ai change-requests load-sample <approval_requests.csv> [--json]
     python -m datahub_ai activity load-sample <user_activity.csv> [--no-shift] [--json]
     python -m datahub_ai activity purge [--older-than-days N] [--dry-run] [--json]
@@ -53,6 +54,7 @@ from datahub_ai.auth import (DEFAULT_COST, INSECURE_FAST_COST, check_password_po
 from datahub_ai.db import (READONLY_GROUP, WORKFLOW_GROUP, DbConfigError, DbSettings, MigrationError, connect,
                            ensure_api_role, migrate)
 from datahub_ai.definitions import import_definitions, record_rejected_import
+from datahub_ai.hr import load_hr, read_hr_csv
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
 from datahub_ai.rag import MOCK_MODEL, EmbeddingConfigError, embedder_from_env, index_metadata
@@ -248,6 +250,23 @@ def cmd_users_load(args: argparse.Namespace) -> int:
         print("New or reset accounts use the password in DEMO_USER_PASSWORD (.env).")
     if args.insecure_fast_hash:
         print("WARNING: --insecure-fast-hash used weak hashing parameters; for automated tests only.")
+    return 0
+
+
+def cmd_hr_load(args: argparse.Namespace) -> int:
+    try:
+        rows = read_hr_csv(args.file)
+    except (ValueError, FileNotFoundError) as e:
+        raise ConfigError(f"HR file: {e}") from e
+    with connect(_db_settings()) as conn:
+        try:
+            report = load_hr(conn, rows)
+        except psycopg.errors.ForeignKeyViolation as e:
+            raise ConfigError("HR file refers to a user_id that is not loaded; run `users load` first") from e
+    if args.json:
+        print(json.dumps(report.to_dict()))
+    else:
+        print(f"HR hierarchy from {args.file.name}: {report.to_dict()}")
     return 0
 
 
@@ -521,6 +540,13 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("username")
     up.add_argument("--password-stdin", action="store_true", help="read the password from the first stdin line")
     up.set_defaults(func=cmd_users_set_password)
+
+    hr = sub.add_parser("hr", help="HR hierarchy for head-of-department approval (simulated HR feed)").add_subparsers(
+        dest="hr_command", required=True)
+    hl = hr.add_parser("load", help="replace the HR hierarchy from a CSV (validated; one transaction)")
+    hl.add_argument("file", type=Path)
+    hl.add_argument("--json", action="store_true", help="machine-readable output")
+    hl.set_defaults(func=cmd_hr_load)
 
     cr = sub.add_parser("change-requests", help="governance change requests").add_subparsers(
         dest="change_requests_command", required=True)

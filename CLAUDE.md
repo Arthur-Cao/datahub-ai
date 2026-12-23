@@ -99,6 +99,10 @@ explain it in technical interviews.
   hold-out.
 - Notifications (ADR-039): derived from `change_requests` on each `GET /api/notifications` (session only, no
   parameters), never stored; a reviewer's own requests are not counted; the UI polls (60 s, focus, after approve/reject).
+- Two-stage approval (ADR-040): the HOD is the nearest `is_department_head` above the requester in `hr_employees`
+  (recursive CTE), stored on the request at submit; no HR record / no head / no active account → 409, never a guess.
+  Only the assigned HOD approves stage 1; the final DGO must differ from requester and HOD (API + CHECK). Load HR after
+  users (`hr load`) in every seed path. E-mail is Phase 10b; never put definition text in an e-mail.
 - API test files run in alphabetical order (custom sequencer): `workflow.test.ts` changes definitions and runs last.
 - Browser E2E tests (ADR-036): Playwright + Chromium in `e2e/`, against the compiled API serving the built UI on
   127.0.0.1:3100 with its own database `POSTGRES_E2E_DB` (rebuilt by `e2e/prepare.ts` before Playwright starts). Locate by
@@ -158,6 +162,7 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai publish-approved [--limit N] [--no-sync] [--json]   # mock provider only
 .\.venv\Scripts\python -m datahub_ai db create-api-role      # least-privilege login for the API (POSTGRES_API_*)
 .\.venv\Scripts\python -m datahub_ai users load sample_data/users.csv   # 50 demo users, password DEMO_USER_PASSWORD
+.\.venv\Scripts\python -m datahub_ai hr load sample_data/hr_employees.csv   # HR hierarchy (head of department lookup)
 .\.venv\Scripts\python -m datahub_ai users set-password <username>     # prompts; clears lockout, revokes sessions
 .\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data/approval_requests.csv   # open sample requests
 .\.venv\Scripts\python -m datahub_ai activity load-sample sample_data/user_activity.csv [--no-shift]   # behaviour events

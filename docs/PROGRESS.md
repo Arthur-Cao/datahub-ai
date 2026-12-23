@@ -4,6 +4,18 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
+**Phase 10a — Two-stage approval: complete, in review (not committed).** **[Implemented; HR data Simulated]** A
+submitted change request now goes first to the requester's head of department (HOD), then to Data Governance for the
+final approval. The HOD is the nearest department head above the requester in the new `hr_employees` table (recursive
+CTE), stored on the request at submit (`DEPARTMENT_HEAD` / `NEXT_HEAD_UP` for a HOD's own request /
+`TOP_OF_ORGANISATION` straight to governance); no HR record, no head or no active account → 409, the request stays a
+draft. Only the assigned HOD may approve stage 1 (any role); the final DGO must differ from requester and HOD (API and
+CHECK constraints, migration 016). UI: **Requests → My approvals**, an **Approval stages** panel, and the start-page
+banner / navigation badge now count both queues (ADR-039 mechanism). `python -m datahub_ai hr load` loads the synthetic
+hierarchy (51 employees, 11 heads, a CEO without account), added to every seed path (API tests, E2E, Docker `init`).
+Tests: Python 366 passed (14 new), API 216 passed (10 new), web 60 passed (4 new), E2E 10 passed (the approval journey
+is now Business User → HOD → DGO). **E-mail to the HOD is Phase 10b [Planned]** (ADR-040).
+
 **UI refresh (after Phase 9): complete.** Visual restyle only, no behaviour change: a deep teal
 header with a lime accent stripe and a second white navigation row, a start-page hero with pill buttons, pill-shaped
 primary buttons, brand colour tokens in `web/src/index.css` (`@theme`: brand / accent / sand; the 39 former indigo

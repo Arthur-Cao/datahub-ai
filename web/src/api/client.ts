@@ -1,7 +1,7 @@
 import type {
   ActivityEvent, AssistantAnswer, AssistantSummary, ChangeRequest, CurrentUser, Notifications, ObjectType, Overview, PopularList,
   PublishJobList, PublishJobStatus,
-  RecentTable, RecommendationList, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
+  RecentTable, RecommendationList, RequestList, RequestScope, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
 } from "./types";
 
 export class ApiError extends Error {
@@ -51,7 +51,7 @@ export const api = {
   table: (fullName: string) => get<TableDetail>(`/api/tables/${encodeURIComponent(fullName)}`),
   syncRuns: (limit = 10) => get<{ items: SyncRun[] }>("/api/sync-runs", { limit }),
 
-  requests: (p: { scope: "mine" | "review" | "all"; status?: RequestStatus; page?: number }) =>
+  requests: (p: { scope: RequestScope; status?: RequestStatus; page?: number }) =>
     get<RequestList>("/api/change-requests", { ...p }),
   request: (id: number) => get<ChangeRequest>(`/api/change-requests/${id}`),
   createRequest: (body: { objectType: ObjectType; fullName: string; proposed: Record<string, string>;

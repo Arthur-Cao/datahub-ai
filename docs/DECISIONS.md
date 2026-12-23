@@ -659,3 +659,42 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   DGO learns about a new request within a minute while the app is open, at once after signing in. Not covered: telling
   a requester that their request was approved or rejected (same mechanism, planned), and notifying users who are not
   signed in.
+
+## ADR-040 Two-stage approval: head of department, then Data Governance — Accepted (Phase 10a)
+
+- **Context:** a change request went straight to the Data Governance Officers (DGOs). The business wants the
+  requester's head of department (HOD) to confirm a change first — they know whether the definition is right for their
+  area — and only then a final review by the Data Governance team. The HOD comes from the HR hierarchy, not from the
+  requester.
+- **Decision:**
+  1. **HR hierarchy table** `hr_employees` (migration 016): employee, optional portal `user_id`, `reports_to`,
+     `is_department_head`. **[Simulated]**: loaded from `sample_data/hr_employees.csv` with `python -m datahub_ai hr
+     load` (validated: one root, no cycles, known managers; replaced in one transaction, audited). A real deployment
+     would feed it from the HR system. The API may only SELECT it.
+  2. **HOD = the nearest department head above the requester** (recursive CTE over `reports_to`), so team leads are
+     skipped and a HOD's own request goes to the next head up (`NEXT_HEAD_UP`). If that head is the root of the
+     hierarchy (the CEO, no portal account), the request goes straight to the Data Governance stage
+     (`TOP_OF_ORGANISATION`).
+  3. **Fail closed:** no HR record → 409 `NO_HR_RECORD`; nobody above → 409 `NO_HOD`; the HOD has no account or is
+     inactive → 409 `HOD_UNAVAILABLE`. The request stays a DRAFT; nothing is routed to a guess.
+  4. **Snapshot at submit:** `hod_user_id` and `hod_routing` are stored on the request. A later HR change does not move
+     a waiting request to someone else, and the audit trail shows who was asked and why.
+  5. **States:** `DRAFT → PENDING_HOD_APPROVAL → PENDING_APPROVAL → APPROVED`; either approver may reject (comment
+     required); the requester may withdraw at either stage. Only the assigned HOD may act at stage 1 (403 `NOT_HOD`),
+     whatever their role; the HOD approval only sets `hod_approved_at`/`hod_comment` — definitions change only at the
+     final approval (same transaction, lock and version checks as ADR-029).
+  6. **Separation of duties, also in the database:** the HOD is never the requester, and the final approver is never
+     the HOD who approved (403 `SAME_APPROVER`; CHECK `change_requests_two_approvers`). One open request per object
+     across both pending states (partial unique index).
+  7. **Visibility and notifications:** the HOD may read the requests assigned to them (RESTRICTED definitions stay
+     masked for roles that cannot read them), sees them under **Requests → My approvals** (`scope=hod`), and
+     `GET /api/notifications` now returns `{ hodQueue, reviewQueue }` (ADR-039 mechanism). A DGO's review queue does
+     not count a request they approved as HOD.
+- **Alternatives:** a `manager_id` column on `users` (mixes HR data into the login table; no place for people without
+  an account such as the CEO); choosing the approver in the request form (identity from client input, easy to game);
+  resolving the HOD on every read (a reorganisation would silently move or orphan open requests); any DGO may skip the
+  HOD stage (defeats the purpose); a generic multi-step workflow engine (one extra stage does not need one).
+- **Consequences:** every new submission needs an HR record — `hr load` is part of every seed path (tests, E2E,
+  Docker `init`). Requests submitted before migration 016 (and the open sample requests) have no HOD and stay in the
+  governance stage. **E-mail to the HOD is planned (Phase 10b):** an outbox table written in the submit transaction
+  and a Python job sending through a local SMTP catcher; the e-mail will contain a link, never the definition text.

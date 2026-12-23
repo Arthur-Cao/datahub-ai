@@ -2,7 +2,8 @@ import type { RequestStatus, Sensitivity, SyncStatus } from "../api/types";
 
 const REQUEST: Record<RequestStatus, { label: string; className: string }> = {
   DRAFT: { label: "Draft", className: "bg-slate-100 text-slate-700 ring-slate-300" },
-  PENDING_APPROVAL: { label: "Pending approval", className: "bg-sky-100 text-sky-800 ring-sky-200" },
+  PENDING_HOD_APPROVAL: { label: "Pending HOD approval", className: "bg-amber-100 text-amber-900 ring-amber-200" },
+  PENDING_APPROVAL: { label: "Pending governance approval", className: "bg-sky-100 text-sky-800 ring-sky-200" },
   APPROVED: { label: "Approved", className: "bg-emerald-100 text-emerald-800 ring-emerald-200" },
   REJECTED: { label: "Rejected", className: "bg-rose-100 text-rose-800 ring-rose-200" },
   WITHDRAWN: { label: "Withdrawn", className: "bg-slate-200 text-slate-600 ring-slate-300" },

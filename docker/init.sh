@@ -25,11 +25,14 @@ if [ "$defs" = "0" ]; then
   cli publish-jobs enqueue-unsynced
   cli publish-approved
   cli users load sample_data/users.csv
+  cli hr load sample_data/hr_employees.csv
   cli change-requests load-sample sample_data/approval_requests.csv
   cli activity load-sample sample_data/user_activity.csv
   cli recommendations generate
 else
   echo "Database already has $defs governed table definitions: sample data not reloaded"
+  # The simulated HR feed is replaced on every start (ADR-040); it needs the users, which an older database may lack.
+  cli hr load sample_data/hr_employees.csv || echo "HR hierarchy not loaded (load the users first)"
   cli sync --mode incremental
 fi
 cli rag index

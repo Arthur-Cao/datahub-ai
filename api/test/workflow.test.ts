@@ -1,5 +1,6 @@
 /**
- * Change-request workflow (Phase 5b): permissions, separation of duties, state machine, optimistic concurrency,
+ * Change-request workflow (Phase 5b; two stages since Phase 10a, ADR-040): permissions, separation of duties, HOD
+ * routing from the HR hierarchy, state machine, optimistic concurrency,
  * concurrent approvals, stale proposals, definition writes, history, audit and the review notification count. Runs after the read-only catalog
  * tests (it changes governed definitions); each test uses its own objects.
  */
@@ -16,6 +17,15 @@ let owner: Database;
 let refresher: SearchRefresher;
 let app: ReturnType<typeof createApp>;
 let business: Agent, business2: Agent, engineer: Agent, governance: Agent, governance2: Agent, admin: Agent;
+/** Heads of department from sample_data/hr_employees.csv, signed in by username. */
+const HOD_OF: Record<string, string> = {
+  [USERS.business]: "shawn.mckay",        // Supply Chain: jill.rhodes -> head
+  [USERS.spare]: "erin.herrera",          // Sales: robert.robinson -> team lead -> head
+  [USERS.engineer]: "robin.ellis",        // Data & Analytics, via a team lead
+  [USERS.governance]: "nancy.edwards",    // Data Governance (the head is a Data Governance Officer too)
+  "janet.williams": "nancy.edwards",
+};
+const hods = new Map<string, Agent>();
 
 beforeAll(async () => {
   db = testDb();
@@ -26,6 +36,7 @@ beforeAll(async () => {
     signedIn(app, USERS.business), signedIn(app, USERS.spare), signedIn(app, USERS.engineer),
     signedIn(app, USERS.governance), signedIn(app, "janet.williams"), signedIn(app, USERS.admin),
   ]);
+  for (const username of new Set(Object.values(HOD_OF))) hods.set(username, await signedIn(app, username));
 });
 afterAll(async () => {
   await refresher.idle();
@@ -59,6 +70,21 @@ async function create(agent: Agent, fullName: string, text: string, extra: Recor
 
 const act = (agent: Agent, id: number, action: string, body: Record<string, unknown>) =>
   agent.post(`/api/change-requests/${id}/${action}`).send(body);
+
+/** The first stage: the request's head of department approves it, so it reaches Data Governance. */
+async function hodApproves(r: { requestId: number; version: number; hod: { username: string | null } }) {
+  const res = await act(hods.get(r.hod.username!)!, r.requestId, "approve", { version: r.version });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+  expect(res.body.status).toBe("PENDING_APPROVAL");
+  return res.body as { requestId: number; version: number; status: string };
+}
+
+/** Submit as `agent` and pass the HOD stage: a request waiting for the governance decision. */
+async function toGovernance(agent: Agent, fullName: string, text: string) {
+  const r = await create(agent, fullName, text, { submit: true });
+  expect(r.status).toBe("PENDING_HOD_APPROVAL");
+  return hodApproves(r as never);
+}
 
 async function auditActions(id: number) {
   const { rows } = await owner.query<{ action: string; actor_user_id: string | null }>(
@@ -122,9 +148,13 @@ describe("approval (separation of duties)", () => {
   it("lets only a Data Governance Officer approve, and writes the definition, history and audit", async () => {
     const target = col("currency_code");
     const before = (await definition(target))!;
-    const r = await create(business, target, "ISO 4217 code of the reporting currency, e.g. EUR.", { submit: true });
-    expect(r.status).toBe("PENDING_APPROVAL");
-    expect(r.version).toBe(2);
+    const submitted = await create(business, target, "ISO 4217 code of the reporting currency, e.g. EUR.", { submit: true });
+    expect(submitted).toMatchObject({ status: "PENDING_HOD_APPROVAL", version: 2,
+                                      hod: { username: "shawn.mckay", routing: "DEPARTMENT_HEAD", approvedAt: null } });
+    const early = await act(governance, submitted.requestId, "approve", { version: submitted.version });
+    expect([early.status, early.body.error.code]).toEqual([403, "NOT_HOD"]);       // the HOD decides first
+    const r = await hodApproves(submitted as never);
+    expect(r.version).toBe(3);
 
     // The requester (a Business User) and an Administrator can see the request but not approve it;
     // a Data Engineer cannot even see someone else's request.
@@ -141,14 +171,16 @@ describe("approval (separation of duties)", () => {
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({ status: "APPROVED", reviewer: USERS.governance, reviewComment: "Clearer.",
                                     allowedActions: [] });
-    expect(ok.body.history.map((h: { toStatus: string }) => h.toStatus)).toEqual(["DRAFT", "PENDING_APPROVAL", "APPROVED"]);
+    expect(ok.body.history.map((h: { toStatus: string }) => h.toStatus))
+      .toEqual(["DRAFT", "PENDING_HOD_APPROVAL", "PENDING_APPROVAL", "APPROVED"]);
 
     const after = (await definition(target))!;
     expect(after).toMatchObject({ business_definition: "ISO 4217 code of the reporting currency, e.g. EUR.",
                                   version: before.version + 1, source: "UI",
                                   last_change_request_id: String(r.requestId) });
     expect(await auditActions(r.requestId)).toEqual([
-      "CHANGE_REQUEST_CREATED:U003", "CHANGE_REQUEST_SUBMITTED:U003", "CHANGE_REQUEST_APPROVED:U010"]);
+      "CHANGE_REQUEST_CREATED:U003", "CHANGE_REQUEST_SUBMITTED:U003", "CHANGE_REQUEST_HOD_APPROVED:U049",
+      "CHANGE_REQUEST_APPROVED:U010"]);
 
     // The approval queued a publish job in the same transaction (outbox, ADR-030).
     expect(ok.body.publishJob).toMatchObject({ status: "PENDING", definitionVersion: after.version, attempts: 0 });
@@ -162,7 +194,7 @@ describe("approval (separation of duties)", () => {
   });
 
   it("never lets a reviewer approve their own request -- in the API and in the database", async () => {
-    const r = await create(governance, col("sales_channel"), "Channel of the sale: WEB, APP or STORE.", { submit: true });
+    const r = await toGovernance(governance, col("sales_channel"), "Channel of the sale: WEB, APP or STORE.");
     const self = await act(governance, r.requestId, "approve", { version: r.version });
     expect([self.status, self.body.error.code]).toEqual([403, "SELF_REVIEW"]);
     expect(self.body.allowedActions).toBeUndefined();
@@ -176,7 +208,7 @@ describe("approval (separation of duties)", () => {
   it("approves exactly once when two reviewers click at the same time", async () => {
     const target = col("business_unit");
     const before = (await definition(target))!;
-    const r = await create(business, target, "Business unit that owns the revenue line.", { submit: true });
+    const r = await toGovernance(business, target, "Business unit that owns the revenue line.");
     const results = await Promise.all([
       act(governance, r.requestId, "approve", { version: r.version }),
       act(governance2, r.requestId, "approve", { version: r.version }),
@@ -202,7 +234,7 @@ describe("concurrency and stale proposals", () => {
 
   it("refuses to submit a draft whose definition changed, until the draft is edited (re-based)", async () => {
     const target = col("summary_id");
-    const winner = await create(business, target, "Surrogate key of the summary row.", { submit: true });
+    const winner = await toGovernance(business, target, "Surrogate key of the summary row.");
     const late = await create(business2, target, "Unique identifier of a summary row.");
     await act(governance, winner.requestId, "approve", { version: winner.version });
 
@@ -217,7 +249,7 @@ describe("concurrency and stale proposals", () => {
 
   it("refuses to approve when the definition changed after submission", async () => {
     const target = col("gross_revenue");
-    const r = await create(engineer, target, "Revenue before discounts and refunds.", { submit: true });
+    const r = await toGovernance(engineer, target, "Revenue before discounts and refunds.");
     await owner.query("UPDATE column_definitions SET version = version + 1 WHERE full_name = $1", [target]);   // e.g. an import
     const res = await act(governance, r.requestId, "approve", { version: r.version });
     expect([res.status, res.body.error.code]).toEqual([409, "STALE_REQUEST"]);
@@ -227,7 +259,7 @@ describe("concurrency and stale proposals", () => {
 
 describe("rejecting and withdrawing", () => {
   it("requires a reason to reject, and a rejected request is final", async () => {
-    const r = await create(business, col("net_revenue"), "TBD", { submit: true });
+    const r = await toGovernance(business, col("net_revenue"), "TBD");
     expect((await act(governance, r.requestId, "reject", { version: r.version })).status).toBe(400);
     const rejected = await act(governance, r.requestId, "reject", { version: r.version, comment: "Too vague." });
     expect(rejected.body).toMatchObject({ status: "REJECTED", reviewComment: "Too vague." });
@@ -287,7 +319,8 @@ describe("undocumented objects", () => {
                   sensitivity: "CONFIDENTIAL" } });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ baseVersion: null, currentValues: null });
-    const ok = await act(governance, res.body.requestId, "approve", { version: res.body.version });
+    const atGovernance = await hodApproves(res.body);       // a registration goes through both stages too
+    const ok = await act(governance, res.body.requestId, "approve", { version: atGovernance.version });
     expect(ok.status).toBe(200);
     expect(await definition(target)).toMatchObject({ version: 1, source: "UI", sensitivity: "CONFIDENTIAL" });
   });
@@ -301,7 +334,7 @@ describe("publish queue (ADR-030)", () => {
   }
 
   async function approved(fullName: string, text: string) {
-    const r = await create(business, fullName, text, { submit: true });
+    const r = await toGovernance(business, fullName, text);
     const res = await act(governance, r.requestId, "approve", { version: r.version });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     return res.body as { requestId: number; publishJob: { jobId: number } };
@@ -319,7 +352,7 @@ describe("publish queue (ADR-030)", () => {
 
   it("a refused (rolled-back) approval leaves no job behind", async () => {
     const target = col("operating_expenses");
-    const r = await create(business, target, "Operating expenses of the business unit.", { submit: true });
+    const r = await toGovernance(business, target, "Operating expenses of the business unit.");
     await owner.query("UPDATE column_definitions SET version = version + 1 WHERE full_name = $1", [target]);
     const res = await act(governance, r.requestId, "approve", { version: r.version });
     expect([res.status, res.body.error.code]).toEqual([409, "STALE_REQUEST"]);
@@ -365,45 +398,155 @@ describe("publish queue (ADR-030)", () => {
   });
 });
 
-describe("notifications (ADR-039)", () => {
+describe("head-of-department stage (ADR-040)", () => {
+  const INV = "ecommerce_dev.finance.invoice_details";
+  const DT = "ecommerce_dev.logistics.delivery_tracking";
+
+  it("finds the HOD through a team lead; only that HOD may see and decide it at this stage, whatever their role", async () => {
+    const r = await create(business2, `${INV}.due_date`, "Last day on which payment of the invoice is due.", { submit: true });
+    expect(r).toMatchObject({ status: "PENDING_HOD_APPROVAL", hod: { username: "erin.herrera", routing: "DEPARTMENT_HEAD" } });
+    const erin = hods.get("erin.herrera")!;                         // a Business User: the right comes from HR
+    expect((await erin.get(`/api/change-requests/${r.requestId}`)).body.allowedActions).toEqual(["approve", "reject"]);
+    const queue = await erin.get("/api/change-requests").query({ scope: "hod" });
+    expect(queue.body.items.map((i: { requestId: number }) => i.requestId)).toContain(r.requestId);
+    expect(queue.body.items.every((i: { status: string; hod: string }) =>
+      i.status === "PENDING_HOD_APPROVAL" && i.hod === "erin.herrera")).toBe(true);
+
+    expect((await business.get(`/api/change-requests/${r.requestId}`)).status).toBe(404);          // another user
+    for (const other of [governance, hods.get("shawn.mckay")!]) {
+      const res = await act(other, r.requestId, "approve", { version: r.version });
+      expect([res.status, res.body.error.code]).toEqual(other === governance ? [403, "NOT_HOD"] : [404, "NOT_FOUND"]);
+    }
+
+    const ok = await act(erin, r.requestId, "approve", { version: r.version, comment: "Fine for Sales." });
+    expect(ok.body).toMatchObject({ status: "PENDING_APPROVAL", hod: { username: "erin.herrera", comment: "Fine for Sales." } });
+    expect(ok.body.hod.approvedAt).not.toBeNull();
+    const final = await act(erin, r.requestId, "approve", { version: ok.body.version });
+    expect([final.status, final.body.error.code]).toEqual([409, "INVALID_STATE"]);   // the final decision is governance's
+  });
+
+  it("decides once when the HOD clicks twice at the same time", async () => {
+    const r = await create(business, `${INV}.invoice_status`, "Lifecycle status of the invoice.", { submit: true });
+    const shawn = hods.get("shawn.mckay")!;
+    const results = await Promise.all([act(shawn, r.requestId, "approve", { version: r.version }),
+                                       act(shawn, r.requestId, "approve", { version: r.version })]);
+    expect(results.map((x) => x.status).sort()).toEqual([200, 409]);
+    expect((await auditActions(r.requestId)).filter((a) => a.startsWith("CHANGE_REQUEST_HOD_APPROVED"))).toHaveLength(1);
+  });
+
+  it("lets the HOD reject with a reason, which ends the request", async () => {
+    const r = await create(business, `${INV}.paid_date`, "Paid.", { submit: true });
+    const shawn = hods.get("shawn.mckay")!;
+    expect((await act(shawn, r.requestId, "reject", { version: r.version })).status).toBe(400);
+    const res = await act(shawn, r.requestId, "reject", { version: r.version, comment: "Too short." });
+    expect(res.body).toMatchObject({ status: "REJECTED", reviewer: "shawn.mckay", reviewComment: "Too short.",
+                                     hod: { approvedAt: null } });
+    const { rows: [a] } = await owner.query<{ details: { stage: string } }>(
+      "SELECT details FROM audit_logs WHERE action = 'CHANGE_REQUEST_REJECTED' AND entity_id = $1", [String(r.requestId)]);
+    expect(a!.details.stage).toBe("HOD");
+  });
+
+  it("needs two different people: the HOD who approved cannot give the final approval (API and database)", async () => {
+    const r = await toGovernance(governance2, `${INV}.invoice_number`, "Human-readable invoice number, e.g. INV-2026-0001.");
+    const nancy = hods.get("nancy.edwards")!;                        // head of Data Governance, also an officer
+    const same = await act(nancy, r.requestId, "approve", { version: r.version });
+    expect([same.status, same.body.error.code]).toEqual([403, "SAME_APPROVER"]);
+    await expect(owner.query(
+      "UPDATE change_requests SET status = 'APPROVED', reviewer_id = hod_user_id, reviewed_at = now() WHERE request_id = $1",
+      [r.requestId])).rejects.toThrow(/change_requests_two_approvers/);
+    expect((await act(governance, r.requestId, "approve", { version: r.version })).status).toBe(200);
+  });
+
+  it("sends a HOD's own request to the next head up, and a top-level head's straight to governance", async () => {
+    const tasha = await signedIn(app, "tasha.valencia");             // Head of Logistics, under Supply Chain
+    const up = await create(tasha, `${DT}.event_code`, "Code of the tracking event, e.g. DELIVERED.", { submit: true });
+    expect(up).toMatchObject({ status: "PENDING_HOD_APPROVAL", hod: { username: "shawn.mckay", routing: "NEXT_HEAD_UP" } });
+
+    const erin = hods.get("erin.herrera")!;                          // Head of Sales, reports to the CEO (no account)
+    const top = await create(erin, `${DT}.event_city`, "City where the tracking event happened.", { submit: true });
+    expect(top).toMatchObject({ status: "PENDING_APPROVAL", hod: { username: null, routing: "TOP_OF_ORGANISATION" } });
+  });
+
+  it("refuses to submit when HR has no record of the requester or their head cannot sign in (fail closed)", async () => {
+    await owner.query("DELETE FROM hr_employees WHERE user_id = 'U042'");      // courtney.conner, a leaf
+    const courtney = await signedIn(app, "courtney.conner");
+    const draft = await create(courtney, `${DT}.courier_id`, "Courier company that carried the parcel.");
+    const noRecord = await act(courtney, draft.requestId, "submit", { version: draft.version });
+    expect([noRecord.status, noRecord.body.error.code]).toEqual([409, "NO_HR_RECORD"]);
+
+    const jesse = await signedIn(app, "jesse.garcia");               // Customer Service -> daniel.graham
+    await owner.query("UPDATE users SET is_active = false WHERE username = 'daniel.graham'");
+    try {
+      const res = await jesse.post("/api/change-requests").send({ objectType: "COLUMN", fullName: `${DT}.shipment_id`,
+        submit: true, proposed: await proposal(`${DT}.shipment_id`, "Shipment the tracking event belongs to.") });
+      expect([res.status, res.body.error.code]).toEqual([409, "HOD_UNAVAILABLE"]);
+    } finally {
+      await owner.query("UPDATE users SET is_active = true WHERE username = 'daniel.graham'");
+    }
+    expect((await owner.query("SELECT 1 FROM change_requests WHERE full_name = $1", [`${DT}.shipment_id`])).rowCount).toBe(0);
+  });
+
+  it("keeps the HOD chosen at submission when HR changes later (a snapshot)", async () => {
+    const r = await create(business, `${DT}.tracking_number`, "Courier tracking number of the parcel.", { submit: true });
+    await owner.query("UPDATE hr_employees SET is_department_head = false WHERE user_id = 'U049'");
+    try {
+      const view = await hods.get("shawn.mckay")!.get(`/api/change-requests/${r.requestId}`);
+      expect(view.body).toMatchObject({ hod: { username: "shawn.mckay" }, allowedActions: ["approve", "reject"] });
+    } finally {
+      await owner.query("UPDATE hr_employees SET is_department_head = true WHERE user_id = 'U049'");
+    }
+  });
+});
+
+describe("notifications (ADR-039, ADR-040)", () => {
   const IB = "ecommerce_dev.inventory.inventory_balance";
-  const pending = async (agent: Agent) => {
+  type Queue = { pending: number; oldestSubmittedAt: string | null };
+  const queues = async (agent: Agent) => {
     const res = await agent.get("/api/notifications");
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    return res.body.reviewQueue as { pending: number; oldestSubmittedAt: string | null } | null;
+    return res.body as { reviewQueue: Queue | null; hodQueue: Queue };
   };
+  const review = async (agent: Agent) => (await queues(agent)).reviewQueue!.pending;
+  const hodCount = async (agent: Agent) => (await queues(agent)).hodQueue.pending;
 
-  it("tells a reviewer how many requests wait for them, and follows submit, approve and reject", async () => {
-    const before = (await pending(governance))!.pending;
-    const before2 = (await pending(governance2))!.pending;   // differs if earlier tests left own requests pending
-    const { rows: [q] } = await owner.query<{ n: number; oldest: Date | null }>(
-      `SELECT count(*)::int AS n, min(submitted_at) AS oldest FROM change_requests
-        WHERE status = 'PENDING_APPROVAL' AND requester_id <> (SELECT user_id FROM users WHERE username = $1)`,
-      [USERS.governance]);
+  it("counts a request for its HOD first, then for the reviewers, and follows approve and reject", async () => {
+    const shawn = hods.get("shawn.mckay")!;
+    const [before, before2, hodBefore] = [await review(governance), await review(governance2), await hodCount(shawn)];
+    const { rows: [q] } = await owner.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM change_requests WHERE status = 'PENDING_APPROVAL'
+          AND requester_id <> 'U010' AND hod_user_id IS DISTINCT FROM 'U010'`);
     expect(before).toBe(q!.n);
 
     const a = await create(business, `${IB}.reorder_point`, "Stock level at which a new order is placed.", { submit: true });
     const b = await create(business, `${IB}.safety_stock_quantity`, "Buffer stock kept against demand spikes.", { submit: true });
-    expect((await pending(governance))!.pending).toBe(before + 2);
-    expect((await pending(governance2))!.pending).toBe(before2 + 2);     // every reviewer is told about them
+    expect(await hodCount(shawn)).toBe(hodBefore + 2);
+    expect(await review(governance)).toBe(before);                   // not yet: the HOD decides first
 
-    expect((await act(governance, a.requestId, "approve", { version: a.version })).status).toBe(200);
-    expect((await pending(governance))!.pending).toBe(before + 1);
-    expect((await act(governance, b.requestId, "reject", { version: b.version, comment: "Too vague." })).status).toBe(200);
-    expect((await pending(governance))!.pending).toBe(before);
+    const a2 = await hodApproves(a as never);
+    const b2 = await hodApproves(b as never);
+    expect(await hodCount(shawn)).toBe(hodBefore);
+    expect(await review(governance)).toBe(before + 2);
+    expect(await review(governance2)).toBe(before2 + 2);             // every reviewer is told about them
+
+    expect((await act(governance, a2.requestId, "approve", { version: a2.version })).status).toBe(200);
+    expect(await review(governance)).toBe(before + 1);
+    expect((await act(governance, b2.requestId, "reject", { version: b2.version, comment: "Too vague." })).status).toBe(200);
+    expect(await review(governance)).toBe(before);
   });
 
-  it("does not count a reviewer's own requests (they may not review them), but other reviewers see them", async () => {
-    const before = (await pending(governance))!.pending;
-    const before2 = (await pending(governance2))!.pending;
-    const own = await create(governance, `${IB}.in_transit_quantity`, "Units shipped but not yet received.", { submit: true });
-    expect(own.status).toBe("PENDING_APPROVAL");
-    expect((await pending(governance))!.pending).toBe(before);
-    expect((await pending(governance2))!.pending).toBe(before2 + 1);
+  it("does not count requests a reviewer may not decide: their own, or ones they approved as HOD", async () => {
+    const nancy = hods.get("nancy.edwards")!;
+    const [mine, other, asHod] = [await review(governance), await review(governance2), await review(nancy)];
+    await toGovernance(governance, `${IB}.in_transit_quantity`, "Units shipped but not yet received.");
+    expect(await review(governance)).toBe(mine);                     // linda's own request
+    expect(await review(nancy)).toBe(asHod);                         // nancy approved it as HOD
+    expect(await review(governance2)).toBe(other + 1);               // janet may decide it
   });
 
-  it("gives other roles no review queue, takes no parameters and needs a session", async () => {
-    for (const agent of [business, engineer, admin]) expect(await pending(agent)).toBeNull();
+  it("gives other roles no review queue but a HOD count, takes no parameters and needs a session", async () => {
+    for (const agent of [business, engineer, admin]) {
+      expect(await queues(agent)).toEqual({ reviewQueue: null, hodQueue: { pending: 0, oldestSubmittedAt: null } });
+    }
     expect((await governance.get("/api/notifications").query({ userId: "someone-else" })).status).toBe(400);
     expect((await business.get("/api/notifications").query({ role: "DATA_GOVERNANCE_OFFICER" })).status).toBe(400);
     expect((await request(app).get("/api/notifications")).status).toBe(401);

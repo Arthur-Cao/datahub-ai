@@ -14,6 +14,7 @@ Each phase ends with a completion report and requires explicit approval before t
 | **7** Recommendations | Personalisation | Rule-based; item/user CF with cold start; semantic; time-based held-out evaluation | 6 (+8 embeddings for semantic stage) | Precision@K/Recall@K reported on held-out data; permissions respected (tested) |
 | **8** Generative AI | RAG assistant | Chunking; embeddings (local/mock); pgvector; permission-aware retrieval; LLM (mock first); citations; evaluation on dataset F | 3, 5 | Retrieval recall@k and answer behaviour measured on 60 questions; restricted questions never leak (tested) |
 | **9** Testing, deployment, portfolio | Production-quality finish | Playwright E2E; GitHub Actions; Dockerfiles; Windows install guide; diagrams; interview material | all | CI green; app runs via Docker Compose; docs complete |
+| **10** Two-stage approval | HOD sign-off before governance | 10a: HR hierarchy table and loader; HOD resolved at submit; HOD stage, My approvals, notifications; 10b: e-mail to the HOD (outbox + local SMTP catcher) | 5, 9 | HOD found from HR (fail closed, tested); only the assigned HOD approves stage 1 and a different DGO the final stage (tested, also DB CHECKs); e-mails contain no definition text |
 
 ## Phase 0 task list
 
@@ -131,6 +132,17 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 9b | Playwright end-to-end tests (Chromium) of the main user journeys against the production build | Done — 10 tests, 3 green runs (ADR-036) |
 | 9c | GitHub Actions CI (Python, API, web, E2E + Docker Compose smoke) — needs a GitHub repository and an approved push | In progress — workflow written (ADR-037); waiting for the first run on GitHub |
 | 9d | Windows install guide, diagrams, interview material, README finish, demo script, screenshots | Done |
+
+## Phase 10 task list
+
+| # | Task | Status |
+|---|---|---|
+| 10a.1 | Synthetic HR hierarchy (`hr_employees.csv`) and `hr load` (validated, one transaction, audited) | Done |
+| 10a.2 | Migration 016: `hr_employees`, HOD columns and CHECKs on `change_requests`, `PENDING_HOD_APPROVAL` | Done (ADR-040) |
+| 10a.3 | API: HOD resolution at submit (recursive CTE, fail closed), HOD stage in the state machine, `scope=hod`, notifications for both queues | Done |
+| 10a.4 | UI: My approvals tab, approval-stages panel, banner and badge for HODs | Done |
+| 10a.5 | Tests (Python, API, web, E2E three-user journey), docs, review and commit | In review |
+| 10b | E-mail to the HOD on submit: outbox table, Python sender (`smtplib`), local SMTP catcher (Mailpit) | Planned |
 
 ## Milestones
 

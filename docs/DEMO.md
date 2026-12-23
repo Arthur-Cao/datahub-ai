@@ -2,12 +2,13 @@
 
 A script for showing DataHub AI live (interview, review). Start it beforehand with Docker
 (`docker compose --profile app up -d --wait`, then <http://127.0.0.1:8080>) or `npm run dev`
-(<http://127.0.0.1:5173>). All users share the password in `DEMO_USER_PASSWORD`. Use two browser windows (or one
-normal + one private window) so two users can be signed in at the same time.
+(<http://127.0.0.1:5173>). All users share the password in `DEMO_USER_PASSWORD`. Use separate browser profiles or private
+windows so several users can be signed in at the same time (sessions are per browser profile).
 
 | User | Role | Used for |
 |---|---|---|
-| `robert.robinson` | Business User (Sales) | proposing a change |
+| `robert.robinson` | Business User | proposing a change |
+| `erin.herrera` | robert.robinson's head of department (HR hierarchy) | first approval |
 | `jill.rhodes` | Business User (Supply Chain) | catalog, restricted view, assistant |
 | `linda.wolfe` | Data Governance Officer | review and approval, restricted access |
 
@@ -23,20 +24,27 @@ interface a Databricks implementation would use."*
 3. Open **Customer Profile**. Columns such as `mobile_number` show *Restricted — definition hidden for your role*.
    *"The rule is applied in SQL from the session, not hidden in the browser — the API never sends the text."*
 
-## 2. Governance workflow (2 min) — `robert.robinson`, then `linda.wolfe`
+## 2. Governance workflow (2 min) — `robert.robinson`, `erin.herrera`, then `linda.wolfe`
 
 1. As `robert.robinson`: open **Order Line Details**, click **Propose** on `quantity`, edit the definition, add a
-   justification, **Submit for approval**. Note there is no Approve button for the requester.
-   *"Separation of duties: enforced by the API and by a database CHECK."*
-2. As `linda.wolfe`: after sign-in the start page says how many requests are waiting, with a count next to
+   justification, **Submit for approval**. The request is **Pending HOD approval**; **Approval stages** shows
+   `erin.herrera`. Note there is no Approve button for the requester.
+   *"The head of department comes from the HR hierarchy — the nearest department head above the requester, found with
+   a recursive CTE and stored on the request at submit. No HR record or no head: submission is refused."*
+2. As `erin.herrera`: the start page says a request waits for your approval as head of department. **Open my
+   approvals**, open it, **Approve** → **Pending governance approval**. *"Only the assigned HOD may approve this
+   stage, and the definition does not change yet."*
+3. As `linda.wolfe`: after sign-in the start page says how many requests are waiting, with a count next to
    **Requests**. *"Derived from the queue on each call and polled every minute — no notification table to drift."*
-   **Open review queue**, open the request — field diff, history. **Approve**; the count goes down at once.
+   **Open review queue**, open the request — both stages, field diff, history. **Approve**; the count goes down at once.
+   *"Separation of duties: requester, HOD and final approver are three different people — checked by the API and by
+   database CHECKs."*
    *"One transaction with a row lock and a version check: two officers approving at the same moment get one 200 and
    one 409. The approval also inserts a publish job in the same transaction — a transactional outbox."*
-3. Back on the table: the column shows **Pending publish**. Optional (Docker):
+4. Back on the table: the column shows **Pending publish**. Optional (Docker):
    `docker compose run --rm jobs publish-approved`, reload → **In sync**; **Publishing** shows the job.
    *"Definitions are mastered here; Unity Catalog comments are only a publish target, written with escaped literals."*
-4. **Overview**: reconciliation counts (in sync, pending publish, drifted …) and sync runs.
+5. **Overview**: reconciliation counts (in sync, pending publish, drifted …) and sync runs.
 
 ## 3. The assistant (1.5 min) — `jill.rhodes`, then `linda.wolfe`
 
@@ -51,7 +59,7 @@ interface a Databricks implementation would use."*
 
 ## 4. Engineering (30 s)
 
-Show the repository: `docs/DECISIONS.md` (39 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
+Show the repository: `docs/DECISIONS.md` (40 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
 (pytest, API integration tests, page tests, 10 Playwright journeys) and the CI workflow.
 
 ## If something goes wrong

@@ -38,7 +38,7 @@ const rejectBody = z.object({ version: z.number().int().min(1), comment: comment
 const idParam = z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 
 const listQuery = z.object({
-  scope: z.enum(["mine", "review", "all"]).default("mine"),
+  scope: z.enum(["mine", "hod", "review", "all"]).default("mine"),
   status: z.enum(REQUEST_STATUSES).optional(),
   page: z.coerce.number().int().min(1).max(1000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),

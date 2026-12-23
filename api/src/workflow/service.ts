@@ -4,13 +4,15 @@
  *   2. checks permission and state (stateMachine.decide) and the client's `version` (optimistic lock);
  *   3. writes the change, an approval_history row and an audit_logs row -- all or nothing.
  * Approval also locks the governed definition and refuses if it changed since the request was based on it.
+ * Two stages (ADR-040): the requester's head of department, resolved from the HR hierarchy at submission and stored on
+ * the request, approves first; a Data Governance Officer gives the final approval, which writes the definition.
  */
 import type { DatabaseError } from "pg";
 import type { Database, Queryable } from "../db.js";
 import { HttpError } from "../errors.js";
 import { audit } from "../auth/service.js";
 import { type AuthUser, can, viewerFor } from "../viewer.js";
-import { type Action, allowedActions, decide, type RequestStatus } from "./stateMachine.js";
+import { type Action, allowedActions, decide, type RequestState, type RequestStatus } from "./stateMachine.js";
 import { type CurrentValues, type GovernedValues, normalizeProposal } from "./values.js";
 
 export type ObjectType = "TABLE" | "COLUMN";
@@ -58,8 +60,18 @@ interface RequestRow {
   current_values: CurrentValues; proposed_values: GovernedValues; justification: string | null;
   status: RequestStatus; requester_id: string; reviewer_id: string | null; review_comment: string | null;
   external_ref: string | null; version: number; created_at: Date; updated_at: Date; submitted_at: Date | null;
-  reviewed_at: Date | null;
+  reviewed_at: Date | null; hod_user_id: string | null; hod_routing: HodRouting | null; hod_approved_at: Date | null;
+  hod_comment: string | null;
 }
+
+export type HodRouting = "DEPARTMENT_HEAD" | "NEXT_HEAD_UP" | "TOP_OF_ORGANISATION";
+
+const state = (r: RequestRow): RequestState =>
+  ({ status: r.status, requesterId: r.requester_id, hodUserId: r.hod_user_id, hodApprovedAt: r.hod_approved_at });
+
+/** May this user see the request? Its requester, its assigned head of department, and reviewers/auditors. */
+const mayRead = (r: Pick<RequestRow, "requester_id" | "hod_user_id">, actor: AuthUser) =>
+  r.requester_id === actor.userId || r.hod_user_id === actor.userId || mayReadAll(actor);
 
 async function lockRequest(tx: Queryable, id: number): Promise<RequestRow> {
   const { rows: [r] } = await tx.query<RequestRow>("SELECT * FROM change_requests WHERE request_id = $1 FOR UPDATE", [id]);
@@ -67,17 +79,46 @@ async function lockRequest(tx: Queryable, id: number): Promise<RequestRow> {
   return r;
 }
 
-function check(action: Action, r: RequestRow, actor: AuthUser, version: number): RequestStatus {
+function check(action: Action, r: RequestRow, actor: AuthUser, version: number): { to: RequestStatus; stage?: "HOD" | "GOVERNANCE" } {
   // Same answer as GET for someone who may not see the request: it does not exist for them.
-  if (r.requester_id !== actor.userId && !mayReadAll(actor)) {
-    throw new HttpError(404, "NOT_FOUND", `change request ${r.request_id} not found`);
-  }
-  const d = decide(action, { status: r.status, requesterId: r.requester_id }, actor);
+  if (!mayRead(r, actor)) throw new HttpError(404, "NOT_FOUND", `change request ${r.request_id} not found`);
+  const d = decide(action, state(r), actor);
   if (!d.ok) throw new HttpError(d.status, d.code, d.message);
   if (r.version !== version) {
     throw new HttpError(409, "VERSION_CONFLICT", "the request was changed in the meantime; reload it and try again");
   }
-  return d.to;
+  return d;
+}
+
+/**
+ * The requester's head of department (ADR-040): walk up `reports_to` from the requester to the nearest employee who
+ * is a department head. Fails closed (409) when HR has no record, no head is found, or the head cannot use the portal.
+ * If that nearest head is the root of the hierarchy (the CEO, no portal account), the requester is at the top of the
+ * organisation and the request goes straight to Data Governance.
+ */
+async function resolveHod(tx: Queryable, requesterId: string): Promise<{ hodUserId: string | null; routing: HodRouting }> {
+  const { rows } = await tx.query<{ depth: number; user_id: string | null; is_department_head: boolean; is_root: boolean;
+                                    is_active: boolean | null }>(
+    `WITH RECURSIVE chain AS (
+       SELECT employee_id, reports_to, is_department_head, user_id, 0 AS depth FROM hr_employees WHERE user_id = $1
+       UNION ALL
+       SELECT m.employee_id, m.reports_to, m.is_department_head, m.user_id, c.depth + 1
+         FROM hr_employees m JOIN chain c ON m.employee_id = c.reports_to
+        WHERE c.depth < 50
+     )
+     SELECT c.depth, c.user_id, c.is_department_head, c.reports_to IS NULL AS is_root, u.is_active
+       FROM chain c LEFT JOIN users u ON u.user_id = c.user_id ORDER BY c.depth`, [requesterId]);
+  const self = rows[0];
+  if (!self) {
+    throw new HttpError(409, "NO_HR_RECORD", "your HR record was not found, so your head of department is unknown; contact HR");
+  }
+  const head = rows.find((row) => row.depth > 0 && row.is_department_head);
+  if (!head) throw new HttpError(409, "NO_HOD", "no head of department was found above you in the HR hierarchy; contact HR");
+  if (head.is_root) return { hodUserId: null, routing: "TOP_OF_ORGANISATION" };
+  if (!head.user_id || !head.is_active) {
+    throw new HttpError(409, "HOD_UNAVAILABLE", "your head of department has no active portal account; contact HR");
+  }
+  return { hodUserId: head.user_id, routing: self.is_department_head ? "NEXT_HEAD_UP" : "DEPARTMENT_HEAD" };
 }
 
 async function history(tx: Queryable, id: number, from: RequestStatus | null, to: RequestStatus, actor: string | null,
@@ -111,14 +152,17 @@ async function submitLocked(tx: Queryable, r: RequestRow, actor: AuthUser): Prom
   if (await definitionVersion(tx, r.object_type, r.full_name, false) !== r.base_version) {
     throw new HttpError(409, "STALE_REQUEST", "the definition changed since this request was drafted; edit the draft to update it");
   }
+  const { hodUserId, routing } = await resolveHod(tx, actor.userId);
+  const to: RequestStatus = hodUserId ? "PENDING_HOD_APPROVAL" : "PENDING_APPROVAL";
   try {
-    await tx.query("UPDATE change_requests SET status = 'PENDING_APPROVAL', submitted_at = now(), updated_at = now(), " +
-                   "version = version + 1 WHERE request_id = $1", [id]);
+    await tx.query(
+      `UPDATE change_requests SET status = $2, hod_user_id = $3, hod_routing = $4, submitted_at = now(), updated_at = now(),
+              version = version + 1 WHERE request_id = $1`, [id, to, hodUserId, routing]);
   } catch (e) {
     conflict(e);
   }
-  await history(tx, id, r.status, "PENDING_APPROVAL", actor.userId);
-  await audit(tx, "CHANGE_REQUEST_SUBMITTED", actor.userId, entity(id), { fullName: r.full_name });
+  await history(tx, id, r.status, to, actor.userId);
+  await audit(tx, "CHANGE_REQUEST_SUBMITTED", actor.userId, entity(id), { fullName: r.full_name, hodUserId, routing });
 }
 
 export interface CreateInput {
@@ -188,12 +232,12 @@ export async function rejectRequest(db: Database, actor: AuthUser, id: number, v
                                     comment: string): Promise<void> {
   await db.transaction(async (tx) => {
     const r = await lockRequest(tx, id);
-    check("reject", r, actor, version);
+    const { stage } = check("reject", r, actor, version);
     await tx.query(
       `UPDATE change_requests SET status = 'REJECTED', reviewer_id = $2, review_comment = $3, reviewed_at = now(),
               version = version + 1, updated_at = now() WHERE request_id = $1`, [id, actor.userId, comment]);
     await history(tx, id, r.status, "REJECTED", actor.userId, comment);
-    await audit(tx, "CHANGE_REQUEST_REJECTED", actor.userId, entity(id), { fullName: r.full_name, comment });
+    await audit(tx, "CHANGE_REQUEST_REJECTED", actor.userId, entity(id), { fullName: r.full_name, comment, stage });
   });
 }
 
@@ -219,10 +263,19 @@ async function enqueuePublish(tx: Queryable, type: ObjectType, fullName: string,
  * The definition row is locked and must still have the version the request was based on.
  */
 export async function approveRequest(db: Database, actor: AuthUser, id: number, version: number,
-                                     comment: string | null): Promise<{ definitionVersion: number }> {
+                                     comment: string | null): Promise<{ definitionVersion: number | null }> {
   return db.transaction(async (tx) => {
     const r = await lockRequest(tx, id);
-    check("approve", r, actor, version);
+    const { stage } = check("approve", r, actor, version);
+    if (stage === "HOD") {
+      // First stage: the HOD endorses the proposal; the definition changes only at the final (governance) approval.
+      await tx.query(
+        `UPDATE change_requests SET status = 'PENDING_APPROVAL', hod_approved_at = now(), hod_comment = $2,
+                version = version + 1, updated_at = now() WHERE request_id = $1`, [id, comment]);
+      await history(tx, id, r.status, "PENDING_APPROVAL", actor.userId, comment);
+      await audit(tx, "CHANGE_REQUEST_HOD_APPROVED", actor.userId, entity(id), { fullName: r.full_name, comment });
+      return { definitionVersion: null };
+    }
     const table = DEFINITIONS_TABLE[r.object_type];
     const currentVersion = await definitionVersion(tx, r.object_type, r.full_name, true);
     if (currentVersion !== r.base_version) {
@@ -287,6 +340,8 @@ export interface RequestView {
   definitionRestricted: boolean; justification: string | null; requester: string; requesterId: string;
   reviewer: string | null; reviewComment: string | null; externalRef: string | null; createdAt: Date;
   submittedAt: Date | null; reviewedAt: Date | null; allowedActions: Action[];
+  /** The head-of-department stage (ADR-040): who, how they were found, and their decision. */
+  hod: { username: string | null; routing: HodRouting | null; approvedAt: Date | null; comment: string | null };
   /** The latest publish job created by this request's approval, if any (ADR-030). */
   publishJob: { jobId: number; status: string; definitionVersion: number; attempts: number; lastError: string | null;
                 createdAt: Date; finishedAt: Date | null } | null;
@@ -308,13 +363,14 @@ function mask(r: RequestRow, actor: AuthUser): Pick<RequestView, "currentValues"
 }
 
 export async function getRequest(db: Queryable, actor: AuthUser, id: number): Promise<RequestView> {
-  const { rows: [r] } = await db.query<RequestRow & { requester: string; reviewer: string | null }>(
-    `SELECT r.*, ru.username AS requester, rv.username AS reviewer
+  const { rows: [r] } = await db.query<RequestRow & { requester: string; reviewer: string | null; hod: string | null }>(
+    `SELECT r.*, ru.username AS requester, rv.username AS reviewer, hu.username AS hod
        FROM change_requests r JOIN users ru ON ru.user_id = r.requester_id
        LEFT JOIN users rv ON rv.user_id = r.reviewer_id
+       LEFT JOIN users hu ON hu.user_id = r.hod_user_id
       WHERE r.request_id = $1`, [id]);
-  // Not the requester and not a reviewer/auditor: answer as if it did not exist.
-  if (!r || (r.requester_id !== actor.userId && !mayReadAll(actor))) {
+  // Not the requester, its HOD or a reviewer/auditor: answer as if it did not exist.
+  if (!r || !mayRead(r, actor)) {
     throw new HttpError(404, "NOT_FOUND", `change request ${id} not found`);
   }
   const { rows: hist } = await db.query<RequestView["history"][number]>(
@@ -331,16 +387,19 @@ export async function getRequest(db: Queryable, actor: AuthUser, id: number): Pr
     version: r.version, baseVersion: r.base_version, ...mask(r, actor), justification: r.justification,
     requester: r.requester, requesterId: r.requester_id, reviewer: r.reviewer, reviewComment: r.review_comment,
     externalRef: r.external_ref, createdAt: r.created_at, submittedAt: r.submitted_at, reviewedAt: r.reviewed_at,
-    allowedActions: allowedActions({ status: r.status, requesterId: r.requester_id }, actor),
+    allowedActions: allowedActions(state(r), actor),
+    hod: { username: r.hod, routing: r.hod_routing, approvedAt: r.hod_approved_at, comment: r.hod_comment },
     publishJob: job ?? null, history: hist,
   };
 }
 
-export type ListScope = "mine" | "review" | "all";
+/** mine: my requests; hod: waiting for me as head of department; review: the governance queue; all: everything. */
+export type ListScope = "mine" | "hod" | "review" | "all";
 
 export interface RequestSummary {
   requestId: number; objectType: ObjectType; fullName: string; status: RequestStatus; version: number;
-  requester: string; reviewer: string | null; createdAt: Date; submittedAt: Date | null; reviewedAt: Date | null;
+  requester: string; reviewer: string | null; hod: string | null; createdAt: Date; submittedAt: Date | null;
+  reviewedAt: Date | null;
 }
 
 export async function listRequests(db: Queryable, actor: AuthUser,
@@ -353,35 +412,44 @@ export async function listRequests(db: Queryable, actor: AuthUser,
   const add = (v: unknown) => { values.push(v); return `$${values.length}`; };
   const where: string[] = [];
   if (p.scope === "mine") where.push(`r.requester_id = ${add(actor.userId)}`);
-  const status = p.status ?? (p.scope === "review" ? "PENDING_APPROVAL" : undefined);
+  if (p.scope === "hod") where.push(`r.hod_user_id = ${add(actor.userId)}`);      // anyone: the right comes from HR
+  const status = p.status ?? (p.scope === "review" ? "PENDING_APPROVAL" : p.scope === "hod" ? "PENDING_HOD_APPROVAL" : undefined);
   if (status) where.push(`r.status = ${add(status)}`);
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
   // The review queue is first-in, first-out; other lists show the newest first.
-  const order = p.scope === "review" ? "r.submitted_at ASC NULLS LAST, r.request_id"
+  const order = p.scope === "review" || p.scope === "hod" ? "r.submitted_at ASC NULLS LAST, r.request_id"
                                      : "coalesce(r.submitted_at, r.created_at) DESC, r.request_id DESC";
   const countValues = [...values];
   const page = await db.query<RequestSummary>(
     `SELECT r.request_id::float8 AS "requestId", r.object_type AS "objectType", r.full_name AS "fullName", r.status,
-            r.version, ru.username AS requester, rv.username AS reviewer, r.created_at AS "createdAt",
-            r.submitted_at AS "submittedAt", r.reviewed_at AS "reviewedAt"
+            r.version, ru.username AS requester, rv.username AS reviewer, hu.username AS hod,
+            r.created_at AS "createdAt", r.submitted_at AS "submittedAt", r.reviewed_at AS "reviewedAt"
        FROM change_requests r JOIN users ru ON ru.user_id = r.requester_id
        LEFT JOIN users rv ON rv.user_id = r.reviewer_id
+       LEFT JOIN users hu ON hu.user_id = r.hod_user_id
        ${whereSql} ORDER BY ${order} LIMIT ${add(p.pageSize)} OFFSET ${add((p.page - 1) * p.pageSize)}`, values);
   const count = await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM change_requests r ${whereSql}`, countValues);
   return { items: page.rows, total: count.rows[0]?.n ?? 0, page: p.page, pageSize: p.pageSize };
 }
 
 /**
- * Notifications are derived, not stored (ADR-039): what the signed-in user can act on right now. A Data Governance
- * Officer is told how many submitted requests are waiting for review, excluding their own (they may not review those).
- * Other roles have no review queue: null, so every page can call this without a 403.
+ * Notifications are derived, not stored (ADR-039): what the signed-in user can act on right now.
+ *   hodQueue    -- requests waiting for this user as head of department (ADR-040); any role, 0 when none;
+ *   reviewQueue -- for a Data Governance Officer, requests at the governance stage they may decide: not their own,
+ *                  and not those they approved as HOD. Other roles: null, so every page can call this without a 403.
  */
 export async function getNotifications(db: Queryable, actor: AuthUser) {
-  if (!can(actor.role, "change-request:review")) return { reviewQueue: null };
-  const { rows: [r] } = await db.query<{ pending: number; oldestSubmittedAt: Date | null }>(
+  type Queue = { pending: number; oldestSubmittedAt: Date | null };
+  const { rows: [hod] } = await db.query<Queue>(
     `SELECT count(*)::int AS pending, min(submitted_at) AS "oldestSubmittedAt"
-       FROM change_requests WHERE status = 'PENDING_APPROVAL' AND requester_id <> $1`, [actor.userId]);
-  return { reviewQueue: { pending: r?.pending ?? 0, oldestSubmittedAt: r?.oldestSubmittedAt ?? null } };
+       FROM change_requests WHERE status = 'PENDING_HOD_APPROVAL' AND hod_user_id = $1`, [actor.userId]);
+  const hodQueue = { pending: hod?.pending ?? 0, oldestSubmittedAt: hod?.oldestSubmittedAt ?? null };
+  if (!can(actor.role, "change-request:review")) return { hodQueue, reviewQueue: null };
+  const { rows: [r] } = await db.query<Queue>(
+    `SELECT count(*)::int AS pending, min(submitted_at) AS "oldestSubmittedAt"
+       FROM change_requests
+      WHERE status = 'PENDING_APPROVAL' AND requester_id <> $1 AND hod_user_id IS DISTINCT FROM $1`, [actor.userId]);
+  return { hodQueue, reviewQueue: { pending: r?.pending ?? 0, oldestSubmittedAt: r?.oldestSubmittedAt ?? null } };
 }
 
 export async function listAudit(db: Queryable, p: { entityType?: string; entityId?: string; action?: string; limit: number }) {

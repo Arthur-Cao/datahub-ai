@@ -94,6 +94,8 @@ function RequestView({ r }: { r: ChangeRequest }) {
         </p>
       </header>
 
+      <ApprovalStages r={r} />
+
       <section className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
         <table className="min-w-full divide-y divide-slate-200 text-sm">
           <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -142,6 +144,9 @@ function RequestView({ r }: { r: ChangeRequest }) {
           {action.isError && <ErrorMessage error={action.error} />}
         </section>
       )}
+      {r.status === "PENDING_HOD_APPROVAL" && r.allowedActions.includes("withdraw") && (
+        <p className="text-xs text-slate-500">Waiting for {r.hod.username}, your head of department; then Data Governance reviews it.</p>
+      )}
       {r.status === "PENDING_APPROVAL" && r.allowedActions.includes("withdraw") && (
         <p className="text-xs text-slate-500">A Data Governance Officer other than you will review this request.</p>
       )}
@@ -160,5 +165,46 @@ function RequestView({ r }: { r: ChangeRequest }) {
         </ol>
       </section>
     </div>
+  );
+}
+
+const ROUTING_TEXT: Record<NonNullable<ChangeRequest["hod"]["routing"]>, string> = {
+  DEPARTMENT_HEAD: "the requester's head of department (HR hierarchy)",
+  NEXT_HEAD_UP: "the next head up: the requester is a head of department (HR hierarchy)",
+  TOP_OF_ORGANISATION: "not needed: the requester is at the top of the organisation",
+};
+
+/** The two approval stages (ADR-040): head of department first, then Data Governance. */
+function ApprovalStages({ r }: { r: ChangeRequest }) {
+  const { hod } = r;
+  const rejectedByHod = r.status === "REJECTED" && hod.username !== null && hod.approvedAt === null;
+  const hodState = hod.routing === "TOP_OF_ORGANISATION" ? "Skipped"
+    : hod.approvedAt ? `Approved ${formatDateTime(hod.approvedAt)}`
+    : rejectedByHod ? "Rejected"
+    : r.status === "PENDING_HOD_APPROVAL" ? "Waiting"
+    : r.status === "DRAFT" ? "Assigned when the request is submitted"
+    : r.status === "WITHDRAWN" ? "Withdrawn"
+    : "Not required (submitted before head-of-department approval)";
+  const governanceState = rejectedByHod || (r.status === "WITHDRAWN" && !r.reviewer) ? "—"
+    : r.status === "PENDING_APPROVAL" ? "Waiting"
+    : r.reviewer ? `${r.status === "REJECTED" ? "Rejected" : "Approved"} by ${r.reviewer}${r.reviewedAt ? ` ${formatDateTime(r.reviewedAt)}` : ""}`
+    : "After the head of department";
+  const step = "flex-1 rounded-lg border border-slate-200 bg-white p-4 shadow-sm";
+  return (
+    <section aria-label="Approval stages" className="flex flex-col gap-3 md:flex-row">
+      <div className={step}>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">1 · Head of department</p>
+        <p className="mt-1 font-semibold text-slate-900">{hod.username ?? "—"}</p>
+        {hod.routing && <p className="text-xs text-slate-500">{ROUTING_TEXT[hod.routing]}</p>}
+        <p className="mt-2 text-sm text-slate-700">{hodState}</p>
+        {hod.comment && <p className="mt-1 text-sm text-slate-600">“{hod.comment}”</p>}
+      </div>
+      <div className={step}>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">2 · Data Governance</p>
+        <p className="mt-1 font-semibold text-slate-900">Final review</p>
+        <p className="text-xs text-slate-500">a Data Governance Officer other than the requester and the head of department</p>
+        <p className="mt-2 text-sm text-slate-700">{governanceState}</p>
+      </div>
+    </section>
   );
 }

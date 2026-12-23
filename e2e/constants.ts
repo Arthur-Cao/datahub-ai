@@ -7,5 +7,6 @@ export const E2E_PASSWORD = "e2e-test-password-0123";
 export const USERS = {
   business: "jill.rhodes",        // U003, Business User
   requester: "robert.robinson",   // U005, Business User
+  hod: "erin.herrera",            // U047, robert.robinson's head of department in hr_employees.csv (ADR-040)
   governance: "linda.wolfe",      // U010, Data Governance Officer
 } as const;

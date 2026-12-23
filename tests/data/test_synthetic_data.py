@@ -59,6 +59,11 @@ def approvals(generated) -> pd.DataFrame:
     return pd.read_csv(generated / "approval_requests.csv")
 
 
+@pytest.fixture(scope="session")
+def hr(generated) -> pd.DataFrame:
+    return pd.read_csv(generated / "hr_employees.csv", dtype=str, keep_default_na=False)
+
+
 # --------------------------------------------------------------------------- reproducibility
 
 def test_same_seed_produces_identical_files(generated, tmp_path):
@@ -307,3 +312,45 @@ def test_rag_eval_dataset(generated):
             assert r["asking_role"] == "Business User"
             assert any(get_table(*c.split(".")[:2]).column(c.split(".")[2]).sensitivity == "RESTRICTED"
                        for c in r["expected_columns"])
+
+
+
+# --------------------------------------------------------------------------- G: HR hierarchy (Phase 10a)
+
+def _nearest_head_above(hr: pd.DataFrame, employee: str) -> str | None:
+    by_id = hr.set_index("employee_id")
+    manager, seen = by_id.at[employee, "reports_to"], {employee}
+    while manager:
+        assert manager not in seen, f"reporting cycle at {manager}"
+        seen.add(manager)
+        if by_id.at[manager, "is_department_head"] == "True":
+            return manager
+        manager = by_id.at[manager, "reports_to"]
+    return None
+
+
+def test_hr_covers_every_user_once_under_one_root(hr, users):
+    people = hr[hr["user_id"] != ""]
+    assert sorted(people["user_id"]) == sorted(users["user_id"])
+    assert hr["employee_id"].is_unique
+    roots = hr[hr["reports_to"] == ""]
+    assert list(roots["employee_id"]) == ["E000"] and roots["user_id"].iloc[0] == ""   # the CEO has no account
+    assert set(hr["reports_to"]) - {""} <= set(hr["employee_id"])
+    merged = people.merge(users, on="user_id", suffixes=("", "_user"))
+    assert (merged["email"] == merged["email_user"]).all() and (merged["department"] == merged["department_user"]).all()
+
+
+def test_hr_has_one_head_per_department_and_everyone_finds_a_head(hr, users):
+    heads = hr[(hr["is_department_head"] == "True") & (hr["user_id"] != "")]
+    assert sorted(heads["department"]) == sorted(users["department"].unique())
+    for employee in hr.loc[hr["user_id"] != "", "employee_id"]:
+        head = _nearest_head_above(hr, employee)
+        assert head is not None and head != employee
+
+
+def test_hr_examples_used_by_the_tests(hr):
+    by_user = hr.set_index("user_id")
+    assert _nearest_head_above(hr, by_user.at["U005", "employee_id"]) == "E047"      # robert -> lead -> head of Sales
+    assert by_user.at["U005", "reports_to"] == "E046"                               # via the team lead
+    assert _nearest_head_above(hr, by_user.at["U045", "employee_id"]) == "E049"      # Logistics head -> Supply Chain
+    assert _nearest_head_above(hr, by_user.at["U047", "employee_id"]) == "E000"      # Sales head -> CEO (top)

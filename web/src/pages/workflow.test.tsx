@@ -17,6 +17,7 @@ const pending: ChangeRequest = {
   definitionRestricted: false, justification: "Clearer wording.", requester: "jill.rhodes", requesterId: "U003",
   reviewer: null, reviewComment: null, externalRef: null, createdAt: "2026-12-22T09:00:00Z",
   submittedAt: "2026-12-22T09:05:00Z", reviewedAt: null, allowedActions: ["approve", "reject"], publishJob: null,
+  hod: { username: "shawn.mckay", routing: "DEPARTMENT_HEAD", approvedAt: "2026-12-22T09:20:00Z", comment: "OK for Supply Chain." },
   history: [{ fromStatus: null, toStatus: "DRAFT", actor: "jill.rhodes", comment: null, occurredAt: "2026-12-22T09:00:00Z" },
             { fromStatus: "DRAFT", toStatus: "PENDING_APPROVAL", actor: "jill.rhodes", comment: null, occurredAt: "2026-12-22T09:05:00Z" }],
 };
@@ -147,48 +148,102 @@ describe("request lists", () => {
   });
 });
 
-describe("review notifications (ADR-039)", () => {
-  const queue = (pendingCount: number) => () => ({
-    body: { reviewQueue: { pending: pendingCount, oldestSubmittedAt: pendingCount ? "2026-12-20T08:00:00Z" : null } },
+describe("notifications (ADR-039, ADR-040)", () => {
+  const counts = (review: number | null, hod = 0) => () => ({
+    body: {
+      hodQueue: { pending: hod, oldestSubmittedAt: hod ? "2026-12-21T08:00:00Z" : null },
+      reviewQueue: review === null ? null : { pending: review, oldestSubmittedAt: review ? "2026-12-20T08:00:00Z" : null },
+    },
   });
 
   it("tells a reviewer on the start page and in the navigation how many requests wait for review", async () => {
-    mockApi({ "/api/notifications": queue(3) }, { user: reviewer });
+    mockApi({ "/api/notifications": counts(3) }, { user: reviewer });
     const { location } = renderApp("/");
-    const banner = (await screen.findByText(/are waiting for your review/)).closest("[role=status]") as HTMLElement;
+    const banner = (await screen.findByText(/waiting for your review/)).closest("[role=status]") as HTMLElement;
     expect(banner).toHaveTextContent("3 change requests are waiting for your review · oldest submitted");
-    expect(screen.getByLabelText("3 change requests waiting for your review")).toHaveTextContent("3");
+    expect(screen.getByLabelText("3 change requests waiting for your approval")).toHaveTextContent("3");
     await userEvent.click(within(banner).getByRole("link", { name: "Open review queue" }));
     await waitFor(() => expect(location.current).toBe("/requests?scope=review"));
   });
 
-  it("shows nothing when the queue is empty", async () => {
-    const fetchMock = mockApi({ "/api/notifications": queue(0) }, { user: reviewer });
+  it("tells a head of department of any role what waits for them, and opens My approvals", async () => {
+    mockApi({ "/api/notifications": counts(null, 2), "/api/change-requests": () => ({ body: { items: [], total: 0, page: 1, pageSize: 20 } }) });
+    const { location } = renderApp("/");
+    const banner = (await screen.findByText(/as head of department/)).closest("[role=status]") as HTMLElement;
+    expect(banner).toHaveTextContent("2 change requests are waiting for your approval as head of department");
+    expect(screen.getByLabelText("2 change requests waiting for your approval")).toHaveTextContent("2");
+    await userEvent.click(within(banner).getByRole("link", { name: "Open my approvals" }));
+    await waitFor(() => expect(location.current).toBe("/requests?scope=hod"));
+    expect(await screen.findByRole("button", { name: "My approvals" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review queue" })).toBeNull();      // a Business User
+  });
+
+  it("adds both queues in the badge for a reviewer who is also a head of department", async () => {
+    mockApi({ "/api/notifications": counts(3, 2) }, { user: reviewer });
+    renderApp("/");
+    expect(await screen.findByLabelText("5 change requests waiting for your approval")).toHaveTextContent("5");
+    expect(screen.getAllByRole("status").filter((e) => /waiting for your/.test(e.textContent ?? ""))).toHaveLength(2);
+  });
+
+  it("shows nothing when nothing is waiting", async () => {
+    const fetchMock = mockApi({ "/api/notifications": counts(null) });
     renderApp("/");
     await waitFor(() => expect(callsTo(fetchMock, "/api/notifications")).toHaveLength(1));
     expect(await screen.findByRole("heading", { name: "Find data you can trust" })).toBeInTheDocument();
-    expect(screen.queryByText(/waiting for your review/)).toBeNull();
-  });
-
-  it("does not ask for notifications for a role that cannot review", async () => {
-    const fetchMock = mockApi({ "/api/notifications": queue(3) });
-    renderApp("/");
-    expect(await screen.findByRole("heading", { name: "Find data you can trust" })).toBeInTheDocument();
-    expect(callsTo(fetchMock, "/api/notifications")).toHaveLength(0);
-    expect(screen.queryByText(/waiting for your review/)).toBeNull();
+    expect(screen.queryByText(/waiting for your/)).toBeNull();
+    expect(screen.queryByLabelText(/waiting for your approval/)).toBeNull();
   });
 
   it("re-reads the count after an approval, so the badge goes down at once", async () => {
     let count = 1;
     const fetchMock = mockApi({
-      "/api/notifications": () => queue(count)(),
+      "/api/notifications": () => counts(count)(),
       "/api/change-requests/7/approve": () => { count = 0; return { body: { ...pending, status: "APPROVED", version: 3, allowedActions: [] } }; },
       "/api/change-requests/7": () => ({ body: pending }),
     }, { user: reviewer });
     renderApp("/requests/7");
-    expect(await screen.findByLabelText("1 change request waiting for your review")).toBeInTheDocument();
+    expect(await screen.findByLabelText("1 change request waiting for your approval")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(screen.queryByLabelText(/waiting for your review/)).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText(/waiting for your approval/)).toBeNull());
     expect(callsTo(fetchMock, "/api/notifications").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("approval stages (ADR-040)", () => {
+  it("shows who approves at each stage and how the head of department was found", async () => {
+    mockApi({ "/api/change-requests/7": () => ({ body: pending }) }, { user: reviewer });
+    renderApp("/requests/7");
+    const stages = await screen.findByRole("region", { name: "Approval stages" });
+    expect(stages).toHaveTextContent("1 · Head of department");
+    expect(stages).toHaveTextContent("shawn.mckay");
+    expect(stages).toHaveTextContent("the requester's head of department (HR hierarchy)");
+    expect(stages).toHaveTextContent("Approved");
+    expect(stages).toHaveTextContent("“OK for Supply Chain.”");
+    expect(stages).toHaveTextContent("2 · Data Governance");
+    expect(stages).toHaveTextContent("Waiting");
+  });
+
+  it("lets the head of department approve at the first stage", async () => {
+    const atHod: ChangeRequest = { ...pending, status: "PENDING_HOD_APPROVAL", hod: { ...pending.hod, approvedAt: null, comment: null },
+                                   history: pending.history.slice(0, 1) };
+    const fetchMock = mockApi({
+      "/api/change-requests/7/approve": () => ({ body: { ...atHod, status: "PENDING_APPROVAL", version: 3, allowedActions: [],
+                                                         hod: { ...atHod.hod, approvedAt: "2026-12-23T08:00:00Z" } } }),
+      "/api/change-requests/7": () => ({ body: atHod }),
+    });
+    renderApp("/requests/7");
+    expect(await screen.findByText("Pending HOD approval")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText("Pending governance approval")).toBeInTheDocument();
+    expect(callsTo(fetchMock, "/api/change-requests/7/approve")).toHaveLength(1);
+  });
+
+  it("says when the head-of-department stage was skipped at the top of the organisation", async () => {
+    const top: ChangeRequest = { ...pending, hod: { username: null, routing: "TOP_OF_ORGANISATION", approvedAt: null, comment: null } };
+    mockApi({ "/api/change-requests/7": () => ({ body: top }) }, { user: reviewer });
+    renderApp("/requests/7");
+    const stages = await screen.findByRole("region", { name: "Approval stages" });
+    expect(stages).toHaveTextContent("not needed: the requester is at the top of the organisation");
+    expect(stages).toHaveTextContent("Skipped");
   });
 });

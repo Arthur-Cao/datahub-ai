@@ -30,7 +30,7 @@ test("table detail with a restricted column (Business User)", async ({ page }) =
   await shot(page, "table-restricted");
 });
 
-test("change request waiting for a Data Governance Officer", async ({ page, browser }) => {
+test("change request approved by the head of department, waiting for a Data Governance Officer", async ({ page, browser }) => {
   await signIn(page, USERS.requester, "/tables/ecommerce_dev.sales.order_details");
   await page.getByRole("link", { name: "Propose change to quantity" }).click();
   await page.getByLabel("Business definition").fill(
@@ -38,7 +38,13 @@ test("change request waiting for a Data Governance Officer", async ({ page, brow
   await page.getByLabel("Justification (optional)").fill("Analysts asked whether returns reduce this value.");
   await page.getByRole("button", { name: "Submit for approval" }).click();
   await expect(page).toHaveURL(/\/requests\/\d+$/);
-  const dgo = await newUserPage(browser, USERS.governance, new URL(page.url()).pathname);
+  const requestPath = new URL(page.url()).pathname;
+  // Stage 1 (ADR-040): the requester's head of department approves, then the request waits for governance.
+  const hod = await newUserPage(browser, USERS.hod, requestPath);
+  await hod.getByLabel(/Review comment/).fill("Confirmed with the Sales team.");
+  await hod.getByRole("button", { name: "Approve" }).click();
+  await expect(hod.getByText("Pending governance approval").first()).toBeVisible();
+  const dgo = await newUserPage(browser, USERS.governance, requestPath);
   await dgo.setViewportSize({ width: 1280, height: 800 });
   await expect(dgo.getByRole("button", { name: "Approve" })).toBeVisible();
   await shot(dgo, "approval");
