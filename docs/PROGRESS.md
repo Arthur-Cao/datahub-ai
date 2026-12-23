@@ -4,7 +4,7 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
-**Review notifications (after Phase 9): complete, not yet committed.** **[Implemented]** A Data Governance Officer
+**Review notifications (after Phase 9): complete** (committed `9502164`). **[Implemented]** A Data Governance Officer
 sees, after sign-in, how many submitted requests are waiting for their review: a count next to **Requests** and a
 banner on the start page linking to the review queue. Derived from `change_requests` on each call (own requests
 excluded), polled every 60 s, on focus and after approve/reject; no table, migration or new grant (ADR-039). Tests:
