@@ -26,7 +26,7 @@ local provider behind the interface a Databricks implementation would use.
    and a RAG assistant whose permission filter is inside the pgvector query — 0 restricted leaks on 60 test questions.
    I measured a real embedding model against the mock and reported honestly that it did not win overall.
 5. **Engineering.** 38 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+ Python
-   tests, ~190 API integration tests, page tests, 10 Playwright journeys, Docker images and a CI workflow.
+   tests, ~200 API integration tests, page tests, 10 Playwright journeys, Docker images and a CI workflow.
 6. **What is not real yet.** Unity Catalog is simulated; the LLM summary is opt-in and measured as unreliable on weak
    matches; CI has not run on GitHub yet.
 
@@ -68,11 +68,12 @@ for every file, the exact error code, sheet, Excel row and field — or the expe
 Phase 2 validator must reproduce this file. It covers non-existent objects, duplicates (including case/whitespace
 variants), missing definitions, invalid types, empty values, single quotes, SQL-like text and Unicode.
 
-**Q5. How do you plan to evaluate the RAG assistant?**
+**Q5. How do you evaluate the RAG assistant?**
 A 60-question dataset with six categories — exact keyword, semantic, cross-domain, ambiguous, no-answer and
 restricted — each with expected tables/columns, reference definitions, the asking role and the expected behaviour
-(answer, ask for clarification, say no answer, or refuse restricted metadata). This allows measuring retrieval
-recall, citation accuracy, hallucination on unanswerable questions and permission leakage. *(Evaluation itself is planned for Phase 8.)*
+(answer, ask for clarification, say no answer, or refuse restricted metadata). It is split into dev (21) and test
+(39) before any tuning. Measured in Phase 8a: recall@5 0.831, behaviour accuracy 0.821 and 0 leaks on the test split,
+with 0 leaks asserted by the API suite.
 
 ## Phase 1 questions
 
@@ -267,8 +268,9 @@ on screen and the LLM stays optional (ADR-038).
 **Q37. You added a real embedding model. Was it better?**
 Not overall: on the test split recall@5 0.812 vs 0.831 for the lexical mock and behaviour accuracy 0.769 vs 0.821; it
 was better on paraphrases and out-of-scope questions and worse on ambiguous ones. Parameters were tuned on the dev split
-only. I kept the mock as default and documented the result — the evaluation set has many exact field names, which
-favour lexical matching.
+only, and dev accuracy (0.952) did not carry over to test, so the thresholds overfit 21 dev questions. The lexical mock
+does well because chunks also carry business names and definitions, which share words with the questions far more often
+than synonyms are needed. I kept the mock as default and documented the result.
 
 **Q38. How do you keep Python and Node.js embeddings consistent?**
 Both run the same ONNX model with the same tokenizer and pooling; a fixture generated in Python is compared in the
