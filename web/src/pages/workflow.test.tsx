@@ -166,14 +166,14 @@ describe("review notifications (ADR-039)", () => {
     const fetchMock = mockApi({ "/api/notifications": queue(0) }, { user: reviewer });
     renderApp("/");
     await waitFor(() => expect(callsTo(fetchMock, "/api/notifications")).toHaveLength(1));
-    expect(await screen.findByRole("heading", { name: "Metadata catalog" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Find data you can trust" })).toBeInTheDocument();
     expect(screen.queryByText(/waiting for your review/)).toBeNull();
   });
 
   it("does not ask for notifications for a role that cannot review", async () => {
     const fetchMock = mockApi({ "/api/notifications": queue(3) });
     renderApp("/");
-    expect(await screen.findByRole("heading", { name: "Metadata catalog" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Find data you can trust" })).toBeInTheDocument();
     expect(callsTo(fetchMock, "/api/notifications")).toHaveLength(0);
     expect(screen.queryByText(/waiting for your review/)).toBeNull();
   });

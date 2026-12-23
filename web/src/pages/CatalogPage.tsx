@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import {
@@ -47,6 +47,7 @@ export function CatalogPage() {
   const [params, setParams] = useSearchParams();
   const search = readSearchParams(params);
   const [text, setText] = useState(search.q ?? "");
+  const searchBox = useRef<HTMLInputElement>(null);
   const debouncedText = useDebouncedValue(text.trim());
 
   const update = (patch: Record<string, string | undefined>, replace = false) => {
@@ -82,10 +83,12 @@ export function CatalogPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">Metadata catalog</h1>
-        <p className="text-sm text-slate-600">Search tables and columns by name, business name or definition.</p>
-      </div>
+      {hasFilters ? (
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-brand-900">Metadata catalog</h1>
+          <p className="text-sm text-slate-600">Search tables and columns by name, business name or definition.</p>
+        </div>
+      ) : <Hero onSearch={() => searchBox.current?.focus()} />}
 
       <ReviewQueueBanner />
 
@@ -93,12 +96,13 @@ export function CatalogPage() {
         <label className="block">
           <span className="sr-only">Search</span>
           <input
+            ref={searchBox}
             type="search"
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder="Search, e.g. customer, order_amount, refund…"
             maxLength={100}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
           />
         </label>
         <div className="flex flex-wrap items-end gap-3">
@@ -114,7 +118,7 @@ export function CatalogPage() {
                   options={SYNC_STATUSES.map((s) => [s, statusLabel(s)])} />
           {hasFilters && (
             <button type="button" onClick={() => { setText(""); setParams(new URLSearchParams()); }}
-                    className="ml-auto text-sm font-medium text-indigo-600 hover:underline">
+                    className="ml-auto text-sm font-medium text-brand-600 hover:underline">
               Clear all
             </button>
           )}
@@ -141,6 +145,37 @@ export function CatalogPage() {
         </section>
       )}
     </div>
+  );
+}
+
+/** Start-page banner: what the catalog is for and the two main ways in. Decorative shapes are CSS only. */
+function Hero({ onSearch }: { onSearch: () => void }) {
+  const pill = "inline-flex items-center gap-2 rounded-full px-6 py-2.5 text-sm font-bold";
+  return (
+    <section className="relative overflow-hidden rounded-2xl bg-sand-100 px-8 py-10 md:px-12">
+      <span aria-hidden="true" className="absolute -left-10 top-16 h-36 w-36 rounded-full bg-sand-50/80" />
+      <span aria-hidden="true" className="absolute left-24 top-6 h-12 w-12 rounded-full bg-brand-100" />
+      <span aria-hidden="true" className="absolute -bottom-20 right-10 h-56 w-56 rounded-full bg-brand-200/50" />
+      <span aria-hidden="true" className="absolute -right-8 top-6 h-24 w-24 rounded-full bg-accent-300/60" />
+      <div className="relative max-w-2xl">
+        <p className="text-sm font-bold uppercase tracking-wider text-brand-700">Metadata catalog</p>
+        <h1 className="mt-2 text-4xl font-extrabold leading-tight tracking-tight text-slate-900 md:text-5xl">
+          Find data you can trust
+        </h1>
+        <p className="mt-3 text-base text-slate-700">
+          Search tables and columns by name, business name or definition. Every definition shown here was approved by
+          data governance.
+        </p>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <button type="button" onClick={onSearch} className={`${pill} bg-brand-700 text-white hover:bg-brand-800`}>
+            Search the catalog <span aria-hidden="true">›</span>
+          </button>
+          <Link to="/assistant" className={`${pill} border-2 border-brand-700 text-brand-700 hover:bg-white/60`}>
+            Ask the assistant <span aria-hidden="true">›</span>
+          </Link>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -180,7 +215,7 @@ function ResultsTable({ items }: { items: SearchItem[] }) {
           {items.map((item) => (
             <tr key={item.fullName} className="align-top hover:bg-slate-50">
               <td className="px-4 py-2">
-                <Link to={tableLink(item)} className="font-medium text-indigo-700 hover:underline">
+                <Link to={tableLink(item)} className="font-medium text-brand-700 hover:underline">
                   {item.businessName ?? (item.columnName ?? item.tableName)}
                 </Link>
                 <div className="font-mono text-xs text-slate-500">{item.fullName}</div>

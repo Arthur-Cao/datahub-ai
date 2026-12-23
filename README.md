@@ -43,7 +43,7 @@ Status per phase: [PROGRESS.md](docs/PROGRESS.md). Every design decision with it
 
 | Layer | Technologies |
 |---|---|
-| Frontend | React 19, React Router, TanStack Query, Vite, TypeScript, Tailwind CSS |
+| Frontend | React 19, React Router, TanStack Query, Vite, TypeScript, Tailwind CSS (theme tokens in `web/src/index.css`), Montserrat (bundled, OFL-1.1) |
 | Backend | Node.js 24, Express 5, TypeScript, zod, helmet; REST |
 | Database | PostgreSQL 17, pgvector (HNSW), numbered SQL migrations |
 | Batch jobs | Python 3.14, pandas, NumPy, psycopg 3, openpyxl |

@@ -1,1 +1,28 @@
 @import "tailwindcss";
+
+/*
+ * Theme (UI refresh): deep teal brand colour, a lime accent and a geometric sans-serif (Montserrat, bundled with the
+ * app via @fontsource-variable, so no font is fetched from a third party). Change colours here only.
+ */
+@theme {
+  --font-sans: "Montserrat Variable", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+
+  --color-brand-50: #ecf6f5;
+  --color-brand-100: #d2ebe8;
+  --color-brand-200: #a6d6d0;
+  --color-brand-300: #71bab2;
+  --color-brand-400: #3f9a92;
+  --color-brand-500: #1e7f77;
+  --color-brand-600: #116c66;
+  --color-brand-700: #0c5e5a;
+  --color-brand-800: #0a4b48;
+  --color-brand-900: #083b39;
+
+  --color-accent-300: #c9e27e;
+  --color-accent-400: #b2d455;
+  --color-accent-500: #9fc63b;
+
+  --color-sand-50: #faf6f1;
+  --color-sand-100: #f2eae0;
+  --color-sand-200: #e6d9c8;
+}

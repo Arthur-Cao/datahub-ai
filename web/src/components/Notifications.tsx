@@ -50,7 +50,7 @@ export function ReviewQueueBanner() {
         <strong>{plural(queue.pending)}</strong> {queue.pending === 1 ? "is" : "are"} waiting for your review
         {queue.oldestSubmittedAt && <> · oldest submitted {formatDateTime(queue.oldestSubmittedAt)}</>}
       </p>
-      <Link to={REVIEW_QUEUE} className="rounded-md bg-amber-600 px-3 py-1.5 font-medium text-white hover:bg-amber-700">
+      <Link to={REVIEW_QUEUE} className="rounded-full bg-amber-600 px-4 py-1.5 font-bold text-white hover:bg-amber-700">
         Open review queue
       </Link>
     </div>

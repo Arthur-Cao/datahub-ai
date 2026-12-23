@@ -28,7 +28,7 @@ export function App() {
         <Route path="*" element={
           <div className="space-y-2">
             <h1 className="text-xl font-semibold">Page not found</h1>
-            <Link to="/" className="text-sm font-medium text-indigo-600 hover:underline">Back to the catalog</Link>
+            <Link to="/" className="text-sm font-medium text-brand-600 hover:underline">Back to the catalog</Link>
           </div>
         } />
       </Route>

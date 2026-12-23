@@ -92,7 +92,7 @@ function ProposeForm({ target, draft }: { target: Target; draft?: ChangeRequest 
     e.preventDefault();
     save.mutate(asSubmit);
   };
-  const field = "mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none";
+  const field = "mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-brand-500 focus:outline-none";
   const label = "block text-sm font-medium text-slate-700";
 
   return (
@@ -133,7 +133,7 @@ function ProposeForm({ target, draft }: { target: Target; draft?: ChangeRequest 
       {save.isError && <ErrorMessage error={save.error} />}
       <div className="flex gap-3">
         <button type="button" disabled={save.isPending} onClick={(e) => submit(e, true)}
-                className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50">
+                className="rounded-full bg-brand-700 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-800 disabled:opacity-50">
           Submit for approval
         </button>
         <button type="submit" disabled={save.isPending}

@@ -32,7 +32,7 @@ export function TablePage() {
         <div className="space-y-3">
           <h1 className="text-xl font-semibold">Table not found</h1>
           <p className="text-sm text-slate-600">No table named <code>{fullName}</code> exists in the catalog.</p>
-          <Link to="/" className="text-sm font-medium text-indigo-600 hover:underline">Back to the catalog</Link>
+          <Link to="/" className="text-sm font-medium text-brand-600 hover:underline">Back to the catalog</Link>
         </div>
       );
     }
@@ -64,7 +64,7 @@ function TableView({ detail, highlight }: { detail: TableDetail; highlight: stri
           <SensitivityBadge sensitivity={table.sensitivity} />
           {canPropose && (
             <Link to={proposeLink("TABLE", table.fullName)}
-                  className="ml-auto rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                  className="ml-auto rounded-full border-2 border-brand-700 bg-white px-4 py-1.5 text-sm font-bold text-brand-700 hover:bg-brand-50">
               Propose change
             </Link>
           )}
@@ -127,7 +127,7 @@ function TableView({ detail, highlight }: { detail: TableDetail; highlight: stri
                       {c.definitionRestricted ? <RestrictedNote /> : (c.businessDefinition ?? <em className="text-slate-400">No definition</em>)}
                       {canPropose && !c.definitionRestricted && (
                         <Link to={proposeLink("COLUMN", c.fullName)} aria-label={`Propose change to ${c.columnName}`}
-                              className="ml-2 text-xs font-medium text-indigo-600 hover:underline">Propose</Link>
+                              className="ml-2 text-xs font-medium text-brand-600 hover:underline">Propose</Link>
                       )}
                       {drifted && (
                         <div className="mt-1 text-xs text-amber-800">

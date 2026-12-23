@@ -31,7 +31,7 @@ export function RequestsPage() {
   };
   const tab = (s: Scope, label: string) => (
     <button type="button" onClick={() => update({ scope: s === "mine" ? undefined : s, status: undefined })}
-            className={`rounded-md px-3 py-1.5 text-sm font-medium ${scope === s ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-200"}`}>
+            className={`rounded-full px-4 py-1.5 text-sm font-semibold ${scope === s ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`}>
       {label}
     </button>
   );
@@ -69,7 +69,7 @@ export function RequestsPage() {
               <tbody className="divide-y divide-slate-100">
                 {query.data.items.map((r) => (
                   <tr key={r.requestId}>
-                    <td className="px-3 py-2"><Link to={`/requests/${r.requestId}`} className="font-medium text-indigo-700 hover:underline">#{r.requestId}</Link></td>
+                    <td className="px-3 py-2"><Link to={`/requests/${r.requestId}`} className="font-medium text-brand-700 hover:underline">#{r.requestId}</Link></td>
                     <td className="px-3 py-2"><span className="text-xs text-slate-500">{r.objectType}</span> <span className="font-mono text-xs">{r.fullName}</span></td>
                     <td className="px-3 py-2"><RequestStatusBadge status={r.status} /></td>
                     <td className="px-3 py-2">{r.requester}</td>

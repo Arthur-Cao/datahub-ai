@@ -4,6 +4,13 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
+**UI refresh (after Phase 9): complete.** Visual restyle only, no behaviour change: a deep teal
+header with a lime accent stripe and a second white navigation row, a start-page hero with pill buttons, pill-shaped
+primary buttons, brand colour tokens in `web/src/index.css` (`@theme`: brand / accent / sand; the 39 former indigo
+classes now use `brand`), and the Montserrat font bundled with the app (`@fontsource-variable/montserrat` 5.3.1,
+OFL-1.1; no request to a font CDN). The layout takes inspiration from a public-sector website's visual style; no
+third-party logo, name or content is used. Tests: web 56 passed, E2E 10 passed; README screenshots regenerated.
+
 **Review notifications (after Phase 9): complete** (committed `9502164`). **[Implemented]** A Data Governance Officer
 sees, after sign-in, how many submitted requests are waiting for their review: a count next to **Requests** and a
 banner on the start page linking to the review queue. Derived from `change_requests` on each call (own requests

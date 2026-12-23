@@ -8,7 +8,7 @@ import { Pagination } from "../components/Pagination";
 import { formatDateTime } from "../hooks";
 
 const JOB_STATUS: Record<PublishJobStatus, { label: string; className: string }> = {
-  PENDING: { label: "Pending", className: "bg-indigo-100 text-indigo-800 ring-indigo-200" },
+  PENDING: { label: "Pending", className: "bg-brand-100 text-brand-800 ring-brand-200" },
   PUBLISHED: { label: "Published", className: "bg-emerald-100 text-emerald-800 ring-emerald-200" },
   SKIPPED_UNCHANGED: { label: "Already in sync", className: "bg-slate-100 text-slate-700 ring-slate-300" },
   SUPERSEDED: { label: "Superseded", className: "bg-slate-200 text-slate-600 ring-slate-300" },
@@ -69,12 +69,12 @@ export function PublishingPage() {
       {query.data && (
         <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by status">
           <button type="button" onClick={() => update({ status: undefined })}
-                  className={`rounded-md px-3 py-1.5 text-sm ${!status ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-200"}`}>
+                  className={`rounded-full px-4 py-1.5 text-sm font-semibold ${!status ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`}>
             All
           </button>
           {PUBLISH_JOB_STATUSES.map((s) => (
             <button key={s} type="button" onClick={() => update({ status: s })}
-                    className={`rounded-md px-3 py-1.5 text-sm ${status === s ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-200"}`}>
+                    className={`rounded-full px-4 py-1.5 text-sm font-semibold ${status === s ? "bg-brand-700 text-white" : "text-slate-700 hover:bg-brand-50"}`}>
               {JOB_STATUS[s].label} ({query.data.counts[s] ?? 0})
             </button>
           ))}
@@ -99,14 +99,14 @@ export function PublishingPage() {
                     <td className="px-3 py-2">#{j.jobId}</td>
                     <td className="px-3 py-2">
                       <span className="text-xs text-slate-500">{j.objectType}</span>{" "}
-                      <Link to={objectLink(j)} className="font-mono text-xs text-indigo-700 hover:underline">{j.fullName}</Link>
+                      <Link to={objectLink(j)} className="font-mono text-xs text-brand-700 hover:underline">{j.fullName}</Link>
                       {j.lastError && <div className="mt-1 font-mono text-xs text-red-700">{j.lastError}</div>}
                     </td>
                     <td className="px-3 py-2">v{j.definitionVersion}</td>
                     <td className="px-3 py-2"><JobStatusBadge status={j.status} /></td>
                     <td className="px-3 py-2">{j.attempts}</td>
                     <td className="px-3 py-2">{j.requestId
-                      ? <Link to={`/requests/${j.requestId}`} className="text-indigo-700 hover:underline">#{j.requestId}</Link>
+                      ? <Link to={`/requests/${j.requestId}`} className="text-brand-700 hover:underline">#{j.requestId}</Link>
                       : <span className="text-xs text-slate-500">bulk (CLI)</span>}</td>
                     <td className="px-3 py-2 text-slate-600">{formatDateTime(j.createdAt)}</td>
                     <td className="px-3 py-2 text-slate-600">{formatDateTime(j.finishedAt)}</td>

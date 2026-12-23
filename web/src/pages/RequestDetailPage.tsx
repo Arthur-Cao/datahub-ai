@@ -23,7 +23,7 @@ export function RequestDetailPage() {
   if (query.isError) {
     if (query.error instanceof ApiError && query.error.status === 404) {
       return <div className="space-y-2"><h1 className="text-xl font-semibold">Request not found</h1>
-        <Link to="/requests" className="text-sm font-medium text-indigo-600 hover:underline">Back to requests</Link></div>;
+        <Link to="/requests" className="text-sm font-medium text-brand-600 hover:underline">Back to requests</Link></div>;
     }
     return <ErrorMessage error={query.error} />;
   }
@@ -40,7 +40,7 @@ const PUBLISH_TEXT: Record<PublishJobStatus, string> = {
 
 function PublishPanel({ job }: { job: NonNullable<ChangeRequest["publishJob"]> }) {
   const tone = job.status === "FAILED" ? "border-red-200 bg-red-50 text-red-900"
-    : job.status === "PENDING" ? "border-indigo-200 bg-indigo-50 text-indigo-900" : "border-slate-200 bg-white text-slate-700";
+    : job.status === "PENDING" ? "border-brand-200 bg-brand-50 text-brand-900" : "border-slate-200 bg-white text-slate-700";
   return (
     <section className={`rounded-lg border p-3 text-sm ${tone}`} aria-label="Publishing">
       <p><span className="font-medium">Publish job #{job.jobId}</span> (definition v{job.definitionVersion}) — {PUBLISH_TEXT[job.status]}</p>
@@ -76,7 +76,7 @@ function RequestView({ r }: { r: ChangeRequest }) {
   const can = (a: string) => r.allowedActions.includes(a as never);
   const tableName = r.fullName.split(".").slice(0, 3).join(".");
   const objectLink = r.objectType === "TABLE" ? `/tables/${tableName}` : `/tables/${tableName}#col-${r.fullName.split(".")[3]}`;
-  const button = "rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50";
+  const button = "rounded-full px-5 py-2 text-sm font-semibold disabled:opacity-50";
 
   return (
     <div className="max-w-4xl space-y-6">
@@ -87,7 +87,7 @@ function RequestView({ r }: { r: ChangeRequest }) {
           <RequestStatusBadge status={r.status} />
         </div>
         <p className="text-sm text-slate-600">
-          {r.objectType === "TABLE" ? "Table" : "Column"} <Link to={objectLink} className="font-mono text-indigo-700 hover:underline">{r.fullName}</Link>
+          {r.objectType === "TABLE" ? "Table" : "Column"} <Link to={objectLink} className="font-mono text-brand-700 hover:underline">{r.fullName}</Link>
           {" · "}requested by <strong>{r.requester}</strong>
           {r.reviewer && <> · reviewed by <strong>{r.reviewer}</strong></>}
           {r.externalRef && <> · from sample data {r.externalRef}</>}
@@ -135,7 +135,7 @@ function RequestView({ r }: { r: ChangeRequest }) {
                                       className={`${button} bg-rose-700 text-white hover:bg-rose-600`}>Reject</button>}
             {can("edit") && <Link to={`/requests/${r.requestId}/edit`} className={`${button} border border-slate-300 text-slate-700 hover:bg-slate-100`}>Edit</Link>}
             {can("submit") && <button type="button" disabled={action.isPending} onClick={() => action.mutate("submit")}
-                                      className={`${button} bg-slate-900 text-white hover:bg-slate-700`}>Submit for approval</button>}
+                                      className={`${button} bg-brand-700 text-white hover:bg-brand-800`}>Submit for approval</button>}
             {can("withdraw") && <button type="button" disabled={action.isPending} onClick={() => action.mutate("withdraw")}
                                         className={`${button} border border-slate-300 text-slate-700 hover:bg-slate-100`}>Withdraw</button>}
           </div>

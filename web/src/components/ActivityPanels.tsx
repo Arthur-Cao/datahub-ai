@@ -79,7 +79,7 @@ function TableRow({ table, detail, onOpen }: { table: ActivityTable; detail: str
   return (
     <li className="flex items-baseline justify-between gap-3 py-1.5">
       <div className="min-w-0">
-        <Link to={`/tables/${table.fullName}`} onClick={onOpen} className="font-medium text-indigo-700 hover:underline">
+        <Link to={`/tables/${table.fullName}`} onClick={onOpen} className="font-medium text-brand-700 hover:underline">
           {table.businessName ?? table.tableName}
         </Link>
         <div className="truncate font-mono text-xs text-slate-500">{table.fullName}</div>

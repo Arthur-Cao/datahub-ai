@@ -7,7 +7,7 @@ import { ErrorMessage, Loading } from "../components/Feedback";
 import { formatDateTime } from "../hooks";
 
 const CARD_TONE: Record<string, string> = {
-  IN_SYNC: "border-emerald-200", PENDING_PUBLISH: "border-indigo-200", NOT_PUBLISHED: "border-sky-200", DRIFTED: "border-amber-300",
+  IN_SYNC: "border-emerald-200", PENDING_PUBLISH: "border-brand-200", NOT_PUBLISHED: "border-sky-200", DRIFTED: "border-amber-300",
   UNDOCUMENTED: "border-rose-300", ORPHANED: "border-slate-300",
 };
 
