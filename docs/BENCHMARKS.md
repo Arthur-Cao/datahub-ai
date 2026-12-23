@@ -14,6 +14,48 @@ with `enable_indexscan = off, enable_bitmapscan = off` for the session to show w
 The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
 objects (28 %) — a deliberately harsh case; real definitions are far more varied.
 
+### Re-run of the full HTTP benchmark (2026-12-23) — busy host, NFR1 met
+
+`npm run bench` with the mock embedding (`mock-hash-384-v1`), 60 measured rounds × 15 scenarios per mode after 5
+warm-up rounds, on the same laptop and `datahub_bench` (50,000 objects, schema at migration 015 — before Phase 10, whose
+tables are not on these read paths; `GET /api/notifications` is not part of the benchmark).
+
+**Host load.** CPU was already at 43–69 % before the start (desktop programs) and averaged 97 % during the run (102
+samples, min 59 %); part of that is the benchmark itself, as Node.js and PostgreSQL share 2 cores. Treat the figures as
+upper bounds, not as an idle-machine measurement.
+
+**A first attempt failed** at the second scenario (common keyword) with HTTP 500. Reproduced with a scratch script: the
+same request took 3.3 s the first time and ~95 ms afterwards. The probable cause is a cold cache (the bench database had
+not been read for ~41 hours) on a busy host, pushing the first requests towards the API's 5 s statement timeout. This
+is an inference: the benchmark passes a no-op logger, so the API's error was not visible. The earlier "HTTP 500 at the
+first scenario" in the Phase 8b run below looks like the same effect. The second attempt ran to the end.
+
+| Scenario | With indexes p50 / p95 / max ms | Index scans disabled p50 / p95 / max ms |
+|---|---:|---:|
+| browse, first page | 9.3 / 22.3 / 48.2 | 135.8 / 291.1 / 567.9 |
+| keyword in definitions (common) | 68.7 / 201.0 / 228.5 | 223.3 / 393.8 / 451.5 |
+| name fragment (`refu`) | 15.4 / 41.4 / 116.3 | 150.9 / 348.7 / 403.6 |
+| specific name (`refund_amount`) | 11.5 / 36.0 / 85.2 | 138.8 / 294.7 / 459.9 |
+| no match | 7.2 / 21.0 / 29.6 | 104.3 / 233.5 / 398.1 |
+| filters only | 8.6 / 25.6 / 40.7 | 76.9 / 181.7 / 336.1 |
+| keyword + status filter | 11.4 / 27.2 / 35.9 | 77.3 / 171.6 / 833.9 |
+| deep page (page 200 × 50) | 21.0 / 38.1 / 451.4 | 1096.1 / 1920.6 / 2253.1 |
+| table detail (24 columns) | 8.7 / 20.6 / 39.9 | 58.1 / 232.6 / 400.6 |
+| recently viewed (own events) | 11.8 / 23.6 / 340.8 | 134.9 / 285.7 / 406.2 |
+| popular datasets (30 days, cached 60 s) | 4.2 / 11.0 / 48.4 | 5.7 / 180.7 / 628.9 |
+| popular datasets (365 days, cached 60 s) | 4.2 / 7.7 / 29.8 | 6.1 / 227.7 / 779.6 |
+| assistant: column question | 46.2 / 95.1 / 490.2 | 667.5 / 1078.3 / 1431.9 |
+| assistant: table question | 23.2 / 62.2 / 169.9 | 644.8 / 1111.5 / 1542.2 |
+| assistant: nothing similar | 22.7 / 91.1 / 225.3 | 659.3 / 911.9 / 1304.1 |
+| **all requests (900)** | **13.4 / 73.4 / 490.2** | **146.5 / 1071.3 / 2253.1** |
+
+- With indexes, every scenario meets NFR1 (p95 < 300 ms); the slowest is the common keyword (p95 201 ms, 99.8 ms in
+  the 5a run). The higher tails than in earlier runs match the host load; per-scenario p50 values are close to 5a.
+- `EXPLAIN ANALYZE` of `q=refund`: 10.5 ms with the two trigram bitmap index scans, 182.4 ms with a sequential scan.
+- The "index scans disabled" mode **ran to the end for the first time** since Phase 8a (both 8a runs aborted at the
+  deep page on the 5 s statement timeout); the deep page now takes up to 2.25 s without indexes.
+- An idle-machine run is still to do before quoting these as precise figures.
+
 ### Phase 8c: local LLM summaries (Ollama on CPU, 2026-12-23)
 
 Host: i7-7600U (2 cores / 4 threads), no usable GPU; Ollama 0.40.25 in Docker Desktop (4 CPUs, 7.7 GB). Prompts are
@@ -111,8 +153,8 @@ five runs and both variants reused the HNSW plan; measured again without prepare
 table question 29.6 / 98.7 ms, no similar chunk 32.4 / 78.1 ms; all 900 requests p50 18.8 / p95 112.8 ms — NFR1
 (p95 < 300 ms) still met. The second run was slow across all scenarios (browse p50 120 ms instead of 12 ms) because of
 the host load. In both runs the "index scans disabled" mode aborted at the deep-page scenario with the API's 5 s
-statement timeout (the same query took 1.2–1.4 s in psql at that moment, against ~0.5 s in Phase 5a); a re-run on an
-idle machine is still to do.
+statement timeout (the same query took 1.2–1.4 s in psql at that moment, against ~0.5 s in Phase 5a). The
+2026-12-23 re-run (above) completed this mode; an idle-machine run is still to do.
 
 ### Phase 7: recommendation batch job (migration 013, 2026-12-22)
 

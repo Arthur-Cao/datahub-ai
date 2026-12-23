@@ -521,5 +521,6 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
    and switch the README badge to the live workflow status.
 2. Optional LLM follow-ups: gate generation on retrieval confidence (threshold on dev), sentence-level entailment
    check; cross-language support needs a translated evaluation set first.
-3. Optional, any time: re-run the benchmark on an idle machine; run capability checks C1–C10.
+3. Optional, any time: re-run the benchmark on an idle machine (the 2026-12-23 re-run on a busy host met NFR1 in every
+   scenario, see BENCHMARKS.md); run capability checks C1–C10.
 4. Optional: notify a requester when their request is approved or rejected (same derived mechanism as ADR-039).
