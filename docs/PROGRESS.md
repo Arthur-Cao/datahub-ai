@@ -4,7 +4,7 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
-**Phase 8c — Optional local LLM: complete, awaiting commit.** **[Implemented, opt-in]** `LLM_PROVIDER=ollama` adds a
+**Phase 8c — Optional local LLM: complete** (committed `e435ff2`). **[Implemented, opt-in]** `LLM_PROVIDER=ollama` adds a
 "Write a summary (local LLM)" button (qwen2.5:1.5b-instruct in Ollama on this machine). The model gets only the viewer's
 cited chunks; its output must pass a code validator or the extractive answer is kept. Dataset F (42 answerable
 questions): 34 accepted, 8 fell back, 0 timeouts, **0 leaks**, p50 11.9 s on CPU; manual review: 21 faithful, **13
@@ -58,7 +58,7 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 8c (2026-12-23, not yet committed)
+### Phase 8c (committed `e435ff2`, 2026-12-23)
 - `api/src/assistant/llm.ts`: `Llm` interface, Ollama client (`/api/chat`, temperature 0, seed 42, 220 output tokens,
   local-URL check), prompt builder (numbered `<source>` blocks, markup stripped), `validateOutput` (citations exist and
   cover every sentence, ≥ 3 words per sentence, no links, no citation as a noun, identifiers only from a source the
