@@ -1,16 +1,42 @@
-# Local infrastructure only (ADR-004): PostgreSQL 17 with the pgvector extension.
-# The application itself is containerised in Phase 9.
+# DataHub AI with Docker Compose (ADR-004, ADR-035). Credentials come from the git-ignored .env.
 #
-#   docker compose up -d      # start (reads credentials from the git-ignored .env)
-#   docker compose ps         # health status
-#   docker compose down       # stop; data stays in the named volume
-#   docker compose down -v    # stop AND delete all database data (destructive)
+#   docker compose up -d --wait                  # development: PostgreSQL only (run the API/UI with npm run dev)
+#   docker compose --profile app up -d --build   # the whole application: init (migrate + sample data) -> app
+#                                                # open http://127.0.0.1:8080 (APP_PORT)
+#   docker compose run --rm jobs <command>       # any `python -m datahub_ai` command, e.g. `jobs reconcile`
+#   docker compose ps                            # health status
+#   docker compose --profile app down            # stop; data stays in the named volume
+#   docker compose down -v                       # stop AND delete all database data (destructive)
+#
+# Every port is bound to 127.0.0.1 only. Each service receives only the settings it needs: the app gets the
+# least-privilege API login, never the database owner's password or the demo password.
 name: datahub-ai
+
+x-jobs: &jobs
+  build: { context: ., dockerfile: docker/jobs.Dockerfile }
+  image: datahub-ai-jobs:local
+  environment:
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    POSTGRES_DB: ${POSTGRES_DB}
+    POSTGRES_USER: ${POSTGRES_USER}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    POSTGRES_API_USER: ${POSTGRES_API_USER:?set POSTGRES_API_USER in .env}
+    POSTGRES_API_PASSWORD: ${POSTGRES_API_PASSWORD:?set POSTGRES_API_PASSWORD in .env}
+    DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:-}
+    METADATA_PROVIDER: ${METADATA_PROVIDER:-mock}
+    UC_CATALOG_NAME: ${UC_CATALOG_NAME:-ecommerce_dev}
+    EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-mock}
+  volumes:
+    - ${LOCAL_DATA_DIR:-./local_data}:/app/local_data   # [Simulated] Unity Catalog snapshot + publish logs
+    - ./models:/app/models:ro                            # local embedding model (only for EMBEDDING_PROVIDER=local)
+  depends_on:
+    postgres: { condition: service_healthy }
 
 services:
   postgres:
     image: pgvector/pgvector:1.0.0-pg17   # pinned: PostgreSQL 17.12 + pgvector 1.0.0
-    container_name: datahub-postgres
+    container_name: ${POSTGRES_CONTAINER_NAME:-datahub-postgres}
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
@@ -25,6 +51,42 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+    restart: unless-stopped
+
+  # Python CLI on demand: docker compose run --rm jobs <command>
+  jobs:
+    <<: *jobs
+    profiles: ["tools"]
+
+  # One-off set-up before the app starts (docker/init.sh): migrations, API role, sample data into an empty database,
+  # sync and the assistant index. Idempotent.
+  init:
+    <<: *jobs
+    profiles: ["app"]
+    entrypoint: ["sh", "docker/init.sh"]
+    restart: "no"
+
+  app:
+    build: { context: ., dockerfile: docker/app.Dockerfile }
+    image: datahub-ai-app:local
+    profiles: ["app"]
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_API_USER: ${POSTGRES_API_USER}
+      POSTGRES_API_PASSWORD: ${POSTGRES_API_PASSWORD}
+      SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}   # true only behind HTTPS
+      ALLOWED_ORIGINS: http://127.0.0.1:${APP_PORT:-8080},http://localhost:${APP_PORT:-8080}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-mock}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:3000"
+    volumes:
+      - ./models:/app/models:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      init: { condition: service_completed_successfully }
     restart: unless-stopped
 
 volumes:

@@ -125,6 +125,12 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 8b.3 | Stage 3 semantic recommendations (SEMANTIC, HYBRID_SEM with the weight chosen on a validation window) | Done — not served by default (EVALUATION.md) |
 | 8b.4 | Tests, 50k benchmark with the local model (ONNX thread fix), review and commit | Done — 351 (+1) / 183 / 49 passed |
 | 8c.1 | Optional: local LLM (Ollama) under the same answer-only-from-citations contract; cross-language handling | Planned (optional) |
+| 9a.1 | App image (compiled API serving the built UI, multi-stage, non-root) and jobs image (Python CLI) | Done (ADR-035) |
+| 9a.2 | Compose profiles: idempotent `init`, `app`, `jobs`; least-privilege environment per service | Done |
+| 9a.3 | From-scratch start, re-run, smoke tests in the container, review and commit | Done — see PROGRESS |
+| 9b | Playwright end-to-end tests (Chromium) of the main user journeys | Planned |
+| 9c | GitHub Actions CI (Python, API, web, E2E) — needs a GitHub repository and an approved push | Planned |
+| 9d | Windows install guide, diagrams, interview material, README finish | Planned |
 
 ## Milestones
 

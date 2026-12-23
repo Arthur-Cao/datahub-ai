@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import cookieParser from "cookie-parser";
 import express, { type Express } from "express";
 import helmet from "helmet";
@@ -26,14 +27,18 @@ export interface AppOptions {
   popularCacheMs?: number;
   /** Question embedder for the assistant; must match the model of the index (default: the Simulated mock). */
   embedder?: Embedder;
+  /** Directory of the built UI (web/dist) to serve on the same origin; unset in development (Vite serves it). */
+  webDistDir?: string;
 }
 
 export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher, popularCacheMs,
-                            embedder = mockEmbedder }: AppOptions): Express {
+                            embedder = mockEmbedder, webDistDir }: AppOptions): Express {
   const searchRefresher = refresher ?? new SearchRefresher(db, log);
   const app = express();
   app.disable("x-powered-by");
-  app.use(helmet());
+  // `upgrade-insecure-requests` only behind HTTPS: on plain http://127.0.0.1 (Docker Compose) it could make a browser
+  // fetch the UI's own scripts over https and fail.
+  app.use(helmet({ contentSecurityPolicy: { directives: { upgradeInsecureRequests: auth.cookieSecure ? [] : null } } }));
   app.use((req, res, next) => {
     const start = performance.now();
     const path = req.originalUrl.split("?")[0];   // no query string: search terms are not logged
@@ -51,8 +56,23 @@ export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "unknown endpoint" } });
   });
+  if (webDistDir) serveWeb(app, resolve(webDistDir));
   app.use(errorHandler((msg, err) => log(msg, err)));
   return app;
+}
+
+/**
+ * The built UI on the same origin as the API (Phase 9a, ADR-035): hashed assets are cached for a year, index.html is
+ * never cached, and any other GET outside /api returns index.html so client-side routes (e.g. /tables/...) survive a
+ * reload. /api is mounted first, so an unknown API path is still a JSON 404, never the HTML page.
+ */
+function serveWeb(app: Express, dir: string): void {
+  app.use("/assets", express.static(resolve(dir, "assets"), { immutable: true, maxAge: "365d" }),
+          (_req, res) => { res.status(404).end(); });    // a missing asset is a 404, not index.html
+  app.use(express.static(dir, { index: false, maxAge: 0 }));
+  app.get(/.*/, (_req, res) => {
+    res.set("Cache-Control", "no-cache").sendFile(resolve(dir, "index.html"));
+  });
 }
 
 function defaultLog(msg: string, err?: unknown): void {

@@ -23,7 +23,7 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 6 | User behaviour tracking | Complete — tracking API, recently viewed, popular datasets, sample activity, retention purge |
 | 7 | Recommendation engine | Complete — rules + item-item CF hybrid, cold start, time-split evaluation ([EVALUATION.md](docs/EVALUATION.md)); semantic stage planned (Phase 8b) |
 | 8 | Generative AI metadata assistant (RAG) | Complete — permission-filtered pgvector retrieval, citations, evaluation on 60 questions with 0 leaks (8a); optional local embedding model all-MiniLM-L6-v2 in Python and Node.js, semantic recommendation stage evaluated (8b). The default embedding and the answerer are Simulated mocks; a local LLM is optional future work |
-| 9 | Testing, CI/CD, packaging, portfolio material | Planned |
+| 9 | Testing, CI/CD, packaging, portfolio material | In progress — Docker Compose packaging done (9a); browser E2E tests, CI and portfolio docs planned (9b–9d) |
 
 Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
 **Implemented** (working and tested), **Simulated** (works against a local mock, e.g. the mock Unity Catalog),
@@ -57,6 +57,21 @@ Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
 | Quality & DevOps | pytest, API integration tests, Playwright, GitHub Actions, Docker Compose |
 
 ## Getting started (Windows)
+
+### Quick start with Docker only
+
+Needs only Git and Docker Desktop. Copy `.env.example` to `.env` and replace every `change-me` value, then:
+
+```powershell
+docker compose --profile app up -d --build --wait   # init (migrations + synthetic sample data) then the app
+start http://127.0.0.1:8080                         # sign in, e.g. as jill.rhodes, password DEMO_USER_PASSWORD
+docker compose run --rm jobs publish-approved       # any `python -m datahub_ai` command, e.g. after approving
+docker compose --profile app down                   # stop (data stays in the volume)
+```
+
+The first build takes several minutes (images: app ~450 MB, jobs ~650 MB). Everything listens on 127.0.0.1 only.
+
+### Development set-up
 
 Prerequisites: Git, Python 3.12+ (developed on 3.14), PowerShell, Docker Desktop (for PostgreSQL), Node.js 24+.
 
@@ -134,7 +149,8 @@ datahub_ai/cli.py         python -m datahub_ai validate | publish | publish-appr
 api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs, activity, recommendations; tests, benchmark
 web/                      UI (React + Vite + Tailwind): catalog, sign-in, requests, publishing, tracking, recommendations; page tests
 db/migrations/            Numbered SQL migrations (PostgreSQL 17 + pgvector)
-docker-compose.yml        Local PostgreSQL (loopback only)
+docker-compose.yml        PostgreSQL (default) and, with --profile app, init + app containers (loopback only)
+docker/                   app.Dockerfile (API + built UI), jobs.Dockerfile (Python CLI), init.sh (idempotent set-up)
 scripts/synthetic_data/   Synthetic data generators (catalog_spec.py is the single source of truth)
 scripts/databricks/       Databricks SQL generator
 scripts/metadata/         Mock Unity Catalog initialisation

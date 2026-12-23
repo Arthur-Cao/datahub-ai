@@ -8,12 +8,13 @@ loadDotEnv();
 const config = loadConfig();
 const db = createDatabase(config.db);
 const embedder = embedderFor(config.assistant.embeddingProvider, config.assistant.modelDir);
-const app = createApp({ db, auth: config.auth, embedder });
+const app = createApp({ db, auth: config.auth, embedder, webDistDir: config.api.webDistDir });
 
 const server = app.listen(config.api.port, config.api.host, () => {
   console.log(`DataHub API listening on http://${config.api.host}:${config.api.port} ` +
               `(database ${config.db.user}@${config.db.host}:${config.db.port}/${config.db.database}, least privilege; ` +
-              `assistant embeddings: ${embedder.model})`);
+              `assistant embeddings: ${embedder.model}` +
+              `${config.api.webDistDir ? `; serving the UI from ${config.api.webDistDir}` : ""})`);
 });
 
 function shutdown(signal: string): void {

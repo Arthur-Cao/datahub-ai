@@ -1,0 +1,6 @@
+{
+  // Production build (Phase 9a): compile src/ to dist/ and run it with plain `node` (no tsx in the image).
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "noEmit": false, "rootDir": "src", "outDir": "dist", "sourceMap": true },
+  "include": ["src"]
+}

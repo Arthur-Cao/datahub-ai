@@ -502,3 +502,38 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   have been decided on the test split.
 - **Consequences:** the mock stays the default (tests and a fresh clone need no model files); `EMBEDDING_PROVIDER=local`
   is opt-in and documented. The API process loads the model on the first question (~4 s) and holds ~100 MB more.
+
+## ADR-035 Docker Compose packaging: one app image (API serves the UI) + one jobs image — Accepted (Phase 9a)
+
+- **Context:** until Phase 8 only PostgreSQL ran in Docker; the application needed a Python venv, Node.js and three
+  terminals. Phase 9 requires "the app runs via Docker Compose" without changing the development workflow.
+- **Decision:**
+  1. **Two images, mirroring the architecture (ADR-003):** `app` (Node.js: the compiled API plus the built React UI)
+     and `jobs` (Python: the CLI for migrations, sync, imports, publishing, recommendations and the RAG index).
+  2. **The API serves the UI on the same origin** when `WEB_DIST_DIR` is set (only in the image): no CORS, cookies
+     stay first-party, one container. `/api` is mounted first, so an unknown API path stays a JSON 401/404; any other
+     GET returns `index.html` (client-side routes survive a reload); hashed assets are cached for a year, `index.html`
+     never. Development is unchanged (Vite serves the UI, `WEB_DIST_DIR` unset).
+  3. **Multi-stage build, production only at run time:** stage 1 compiles the API with `tsc` (`tsconfig.build.json`)
+     and builds the UI; stage 2 installs only the API's production dependencies and runs `node api/dist/server.js`
+     (no tsx, no dev dependencies). `ONNXRUNTIME_NODE_INSTALL=skip` avoids ~285 MB of CUDA/TensorRT downloads and the
+     macOS/Windows binaries are removed: 1.29 GB → 450 MB.
+  4. **Compose profiles:** `docker compose up` still starts PostgreSQL only; `--profile app` adds a one-off `init`
+     service (`docker/init.sh`: migrate, API role, mock UC, sample data **only into an empty database**, sync,
+     RAG index) and then `app` (`depends_on: service_completed_successfully`); `docker compose run --rm jobs …` runs any
+     CLI command.
+  5. **Least privilege in the containers:** both images run as uid 1000, not root; every port is bound to 127.0.0.1;
+     secrets come from the environment (`.env` on the host), never from the image (`.dockerignore` excludes `.env`,
+     `models/`, `local_data/`); each service gets only the variables it needs — the app gets the `datahub_api` login,
+     not the owner password or `DEMO_USER_PASSWORD`. The model files and the mock UC are bind-mounted (models read-only).
+  6. CSP `upgrade-insecure-requests` is sent only when `SESSION_COOKIE_SECURE=true` (HTTPS); on plain
+     http://127.0.0.1 it could make a browser fetch the UI's scripts over HTTPS.
+- **Alternatives:** an nginx container for the UI with a reverse proxy to the API (closer to some production set-ups,
+  but one more component and config for no gain locally); one image with Node.js and Python (larger, mixes the online
+  and batch roles); running `tsx` in the image (ships the TypeScript toolchain); Alpine images (onnxruntime-node has
+  no musl build).
+- **Consequences:** a fresh clone needs only Docker and a `.env` (the stack came up from an empty volume in 125 s).
+  The Docker stack and `npm run dev` share the same database and mock UC by default. Still plain HTTP on the loopback
+  interface (TLS and a reverse proxy belong to a real deployment). The images are built locally and not published to a
+  registry. With Compose's bake builder, `docker compose build` from Git Bash with a lower-case drive path (`/c/...`)
+  fails with "additional privileges requested"; PowerShell (`C:\...`) works.

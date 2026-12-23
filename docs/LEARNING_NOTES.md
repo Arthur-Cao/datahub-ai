@@ -448,3 +448,30 @@ different answer rule) has to be decided on dev, not on the test results you jus
 To choose a parameter (here the semantic weight) use a validation window **before** the hold-out, then report the
 hold-out once. A decision rule needs a minimum gain too: "better by 2 hits out of 147" is noise, and a rule without a
 threshold will happily pick noise.
+
+## Phase 9a
+
+### Image vs container vs Compose
+An **image** is a frozen, versioned package (OS libraries + runtime + your code), like a built wheel or JAR; a
+**container** is one running instance of it; **Compose** describes several containers, their settings and start order in
+one YAML file — the local equivalent of a Databricks job with several tasks and dependencies.
+
+### Multi-stage builds
+Stage 1 has the whole toolchain (TypeScript compiler, Vite, dev dependencies) and produces build output; stage 2 starts
+from a clean base and copies only that output plus production dependencies. The final image never contains the
+compiler or the tests — like building a JAR on a CI agent and deploying only the JAR, not the agent.
+
+### Same origin
+The API serves the built UI itself, so the browser sees one origin (`http://127.0.0.1:8080`): no CORS, and the session
+cookie stays first-party. `/api` is matched first; everything else returns `index.html` so a React route such as
+`/tables/...` still works after a page reload.
+
+### Idempotent initialisation
+`init` runs on every `up`. Migrations and the API role are safe to repeat, but importing the sample dictionary again
+would overwrite definitions that were changed through approved requests — so sample data is loaded only into an empty
+database. Same idea as a pipeline that does `CREATE TABLE IF NOT EXISTS` and never re-runs a one-off backfill.
+
+### Least privilege also in containers
+Non-root user, ports on 127.0.0.1, secrets only from the environment (never baked into an image layer, where anyone
+with the image could read them), and each service gets only the variables it needs: the web app never sees the
+database owner's password. Image size matters too: skipping unused GPU libraries cut the app image from 1.29 GB to 450 MB.

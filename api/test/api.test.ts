@@ -1,7 +1,11 @@
 /** Catalog endpoints, called by signed-in synthetic users (a Business User unless stated otherwise). */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
+import { DEFAULT_AUTH } from "../src/config.js";
 import type { Database } from "../src/db.js";
 import { escapeLike, type SearchItem } from "../src/queries/catalog.js";
 import { N_COLUMNS, N_TABLES, signedIn, testDb, USERS } from "./helpers.js";
@@ -262,5 +266,57 @@ describe("least privilege (the API role reads serving views; writes only session
     "DELETE FROM audit_logs",
   ])("rejects: %s", async (sql) => {
     await expect(pool.query(sql)).rejects.toThrow(/permission denied|must be owner/);
+  });
+});
+
+describe("serving the built UI on the same origin (Phase 9a)", () => {
+  let dir: string;
+  let web: ReturnType<typeof createApp>;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "datahub-web-"));
+    mkdirSync(join(dir, "assets"));
+    writeFileSync(join(dir, "index.html"), "<!doctype html><title>DataHub AI</title>");
+    writeFileSync(join(dir, "assets", "index-abc123.js"), "console.log(1)");
+    web = createApp({ db: pool, log: quiet, webDistDir: dir });
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("serves index.html for the root and for client-side routes, never cached", async () => {
+    for (const path of ["/", "/tables/ecommerce_dev.sales.customer_order", "/assistant"]) {
+      const res = await request(web).get(path);
+      expect(res.status).toBe(200);
+      expect(res.headers["content-type"]).toMatch(/text\/html/);
+      expect(res.headers["cache-control"]).toBe("no-cache");
+      expect(res.text).toContain("DataHub AI");
+    }
+  });
+
+  it("serves hashed assets with a long cache and 404s a missing asset", async () => {
+    const res = await request(web).get("/assets/index-abc123.js");
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toContain("immutable");
+    expect((await request(web).get("/assets/missing.js")).status).toBe(404);
+  });
+
+  it("keeps /api JSON: an unknown endpoint is a JSON 404 and the API still needs a session", async () => {
+    const unknown = await request(web).get("/api/does-not-exist");
+    expect(unknown.status).toBe(401);           // authentication runs before routing, as without the UI
+    expect(unknown.headers["content-type"]).toMatch(/json/);
+    const health = await request(web).get("/api/health");
+    expect(health.status).toBe(200);
+    expect(health.headers["content-type"]).toMatch(/json/);
+  });
+
+  it("sends the security headers (CSP) with the page", async () => {
+    const res = await request(web).get("/");
+    expect(res.headers["content-security-policy"]).toContain("default-src 'self'");
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+    expect(res.headers["content-security-policy"]).not.toContain("upgrade-insecure-requests");   // plain HTTP
+    const https = createApp({ db: pool, log: quiet, webDistDir: dir, auth: { ...DEFAULT_AUTH, cookieSecure: true } });
+    expect((await request(https).get("/")).headers["content-security-policy"]).toContain("upgrade-insecure-requests");
+  });
+
+  it("does not serve the UI unless configured (development: Vite serves it)", async () => {
+    expect((await request(app).get("/")).status).toBe(404);
   });
 });

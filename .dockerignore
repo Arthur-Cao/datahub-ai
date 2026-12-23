@@ -1,0 +1,26 @@
+# Build context for docker/app.Dockerfile and docker/jobs.Dockerfile (Phase 9a, ADR-035).
+# Secrets and local state never enter an image: configuration comes from the environment at run time.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+.databrickscfg
+.git
+.venv
+venv
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+**/node_modules
+**/dist
+coverage
+playwright-report
+test-results
+local_data
+models
+logs
+*.log
+.vscode
+.idea

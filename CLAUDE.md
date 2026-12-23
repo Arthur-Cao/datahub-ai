@@ -102,7 +102,9 @@ explain it in technical interviews.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
   (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.
 - `MetadataProvider` interface: `mock` (local file-based UC simulation) now; `databricks` later.
-- PostgreSQL + pgvector run in Docker locally; the application itself is containerised only in Phase 9.
+- PostgreSQL + pgvector run in Docker locally (`docker compose up`). Phase 9a (ADR-035): `--profile app` adds `init`
+  (idempotent `docker/init.sh`; sample data only into an empty database) and `app` (API serving the built UI, 127.0.0.1:8080);
+  images run as non-root, get secrets only from the environment, and the app container gets only the `datahub_api` login.
 - Embedding model and LLM provider are configurable; `mock` providers are the development default
   (`EMBEDDING_PROVIDER=local` = all-MiniLM-L6-v2 via ONNX, Phase 8b).
 - See `docs/ARCHITECTURE.md` and `docs/DECISIONS.md`.
@@ -163,6 +165,10 @@ npm run typecheck
 npm run build:web
 .\.venv\Scripts\python -m scripts.bench.seed_bench_db   # 50k objects in datahub_bench, then:
 npm run bench
+
+# Whole application in Docker (Phase 9a; build from PowerShell, see ADR-035)
+docker compose --profile app up -d --build --wait    # http://127.0.0.1:8080
+docker compose run --rm jobs <command>               # any python -m datahub_ai command
 
 # Run tests (do not run the Python and API suites at the same time: both reset datahub_test)
 .\.venv\Scripts\python -m pytest

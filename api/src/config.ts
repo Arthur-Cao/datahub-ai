@@ -26,6 +26,8 @@ const schema = z.object({
   EMBEDDING_PROVIDER: z.enum(["mock", "local"]).default("mock"),
   EMBEDDING_MODEL_DIR: z.string().trim().optional(),
   LLM_PROVIDER: z.literal("mock").default("mock"),
+  // Phase 9a: serve the built UI (web/dist) from the API, same origin (set in the Docker image; unset in development).
+  WEB_DIST_DIR: z.string().trim().optional(),
 });
 
 export interface AuthConfig {
@@ -45,7 +47,7 @@ export const DEFAULT_AUTH: AuthConfig = {
 
 export interface Config {
   db: { host: string; port: number; database: string; user: string; password: string };
-  api: { host: string; port: number };
+  api: { host: string; port: number; webDistDir?: string };
   auth: AuthConfig;
   assistant: { embeddingProvider: "mock" | "local"; modelDir?: string };
 }
@@ -66,7 +68,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     db: { host: e.POSTGRES_HOST, port: e.POSTGRES_PORT, database: e.POSTGRES_DB, user: e.POSTGRES_API_USER,
           password: e.POSTGRES_API_PASSWORD },
-    api: { host: e.API_HOST, port: e.API_PORT },
+    api: { host: e.API_HOST, port: e.API_PORT, webDistDir: e.WEB_DIST_DIR || undefined },
     auth: {
       sessionTtlHours: e.SESSION_TTL_HOURS,
       cookieSecure: e.SESSION_COOKIE_SECURE === "true",

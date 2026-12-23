@@ -1,10 +1,16 @@
 # Progress
 
-_Last updated: 2026-12-22_
+_Last updated: 2026-12-23_
 
 ## Current phase
 
-**Phase 8b — Local embedding model + semantic recommendations: complete, awaiting commit.** The assistant can now
+**Phase 9a — Docker Compose packaging: complete, awaiting commit.** `docker compose --profile app up -d --build --wait`
+starts the whole application from an empty volume (125 s): an idempotent `init` (migrations, API role, mock UC,
+synthetic sample data only into an empty database, sync, RAG index) and the `app` container (compiled API serving the
+built UI on http://127.0.0.1:8080). Phases 9b (Playwright E2E), 9c (GitHub Actions CI) and 9d (portfolio docs) are
+**[Planned]**; the Phase 9 acceptance criteria ("CI green", "docs complete") are not met yet.
+
+**Phase 8b — Local embedding model + semantic recommendations: complete** (committed `e3a57e8`). The assistant can now
 use a real sentence-embedding model (**[Implemented]** all-MiniLM-L6-v2 via ONNX Runtime, run locally in the Python
 batch job and in the API process; files from a pinned revision with verified SHA-256). The mock stays the default.
 Re-running dataset F with the local model (parameters re-tuned on dev only): test recall@5 0.812 (mock 0.831),
@@ -39,7 +45,30 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 8b (2026-12-22, not yet committed)
+### Phase 9a (2026-12-23, not yet committed)
+- **[Implemented]** `docker/app.Dockerfile`: multi-stage (build API with `tsc` + UI with Vite; runtime with production
+  dependencies only, `node api/dist/server.js`), non-root, health check; 450 MB (1.29 GB before skipping the
+  onnxruntime-node CUDA download and the macOS/Windows binaries). `docker/jobs.Dockerfile`: Python CLI, non-root, 653 MB.
+- **[Implemented]** The API serves the built UI on the same origin when `WEB_DIST_DIR` is set (SPA fallback, immutable
+  hashed assets, `index.html` not cached, `/api` stays JSON); CSP `upgrade-insecure-requests` only with
+  `SESSION_COOKIE_SECURE=true` (ADR-035).
+- **[Implemented]** `docker-compose.yml` profiles: default = PostgreSQL only (development unchanged); `app` = `init` +
+  `app`; `tools` = `jobs` (`docker compose run --rm jobs <command>`). Each service gets only the variables it needs
+  (the app: `datahub_api` login only); ports on 127.0.0.1; `.dockerignore` keeps `.env`, `models/`, `local_data/` out.
+- Verified in a separate Compose project with an empty volume: init 0 → full sample data; app healthy; second `up`
+  re-ran init without reloading sample data and kept an approved definition (v2); smoke tests in the container
+  (sign-in, change request + two simultaneous approvals → 200/409, audit, BU 403 on audit log, assistant answers, DGO
+  sees `mobile_number` and the Business User does not, foreign Origin → 403, anonymous → 401); publish through
+  `docker compose run --rm jobs publish-approved`; headless Chrome rendered the sign-in page from a deep link under
+  the CSP; no `.env` in either image.
+- Fixed a flaky web test set-up: the jest-dom matchers are now registered in `src/test/setup.ts` with the tests'
+  own `expect` (before: 37 "Invalid Chai property" failures in 3 of 3 runs after the API suite; after: 9 of 10 runs
+  49/49, one run with a single failure that did not reproduce).
+- Tests (2026-12-23): API **188 passed** (5 new: UI routes, asset caching, `/api` stays JSON, CSP, off by default);
+  web **49 passed** (see above); `tsc --noEmit` clean; API and web builds OK; `npm audit` 0. Python suite not re-run
+  (no Python code changed since `e3a57e8`, where it passed 351 + 1).
+
+### Phase 8b (committed `e3a57e8`, 2026-12-22)
 - **[Implemented]** `datahub_ai/rag/local_model.py` and `api/src/assistant/localModel.ts`: all-MiniLM-L6-v2 (384
   dimensions, max 256 tokens, mean pooling + L2 normalisation) on ONNX Runtime; CLI `rag model download|verify`
   (pinned revision, SHA-256 checked, partial files discarded); files in git-ignored `models/` (ADR-034).
@@ -345,7 +374,7 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - Search totals above 10,000 are reported as "10,000+" and paging stops at result 10,000 (ADR-025).
 - The search view is refreshed only by sync and definitions import; a manual change to the base tables needs a refresh.
 - The Python and API test suites share `datahub_test` and must not run at the same time.
-- The UI is tested with component/page tests against a mocked API; browser end-to-end tests (Playwright) are Phase 9.
+- The UI is tested with component/page tests against a mocked API; browser end-to-end tests (Playwright) are Phase 9b.
 - API response types are duplicated in `web/src/api/types.ts` (no shared package yet).
 - Generated Databricks SQL is verified by parsing (sqlglot), not by execution; capability checks C1–C10 are pending.
 - sqlglot cannot parse `CREATE CATALOG`; that statement is checked textually.
@@ -370,16 +399,19 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
   ambiguous questions; question embedding adds ~40 ms per question and the first question after start waits for the
   model to load (~4 s); ~90 MB of model files must be downloaded once; switching provider needs a full re-index
   (50k chunks: see BENCHMARKS.md) during which the API answers 503.
-- The web suite failed twice in a row with "Invalid Chai property" (jest-dom matchers not registered) while the host
-  CPU was at 100 %; the same files passed alone and the full suite passed 49/49 on the next run, with no code
-  change. Not yet explained (looks like a setup race under load); re-run before assuming a regression.
+- Web tests: the "Invalid Chai property" set-up race is fixed (Phase 9a); one of ten later runs still had a single
+  failure that did not reproduce (likely a timing-sensitive test on the loaded host).
+- Docker: plain HTTP on 127.0.0.1 only (no TLS/reverse proxy); images are built locally, not published; the Docker
+  stack and `npm run dev` share the same database and mock UC by default; `docker compose build` from Git Bash with a
+  `/c/...` path fails (bake entitlement check) — use PowerShell.
 - Popular counts only `VIEW_TABLE` events; column views count towards "recently viewed" but not popularity.
 - Reproducibility is guaranteed for the pinned library versions; upgrading Faker/NumPy may change outputs
   (the freshness test will detect this).
 
 ## Next steps
 
-1. Phase 8c (optional) — a local LLM (Ollama) that writes answers only from the cited chunks, with the same
+1. Phase 9b — Playwright end-to-end tests (Chromium); then 9c CI (needs a GitHub repository and an approved push)
+   and 9d portfolio docs.
+2. Phase 8c (optional) — a local LLM (Ollama) that writes answers only from the cited chunks, with the same
    evaluation and leak checks; cross-language handling (after approval).
-2. Phase 9 — containerisation, end-to-end browser tests, deployment hardening (PROJECT_PLAN).
 3. Optional, any time: re-run the benchmark on an idle machine; run capability checks C1–C10.
