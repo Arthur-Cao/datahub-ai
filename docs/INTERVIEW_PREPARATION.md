@@ -19,9 +19,10 @@ local provider behind the interface a Databricks implementation would use.
 2. **Core idea.** DataHub is the master for definitions; Unity Catalog is the master for structure. A sync pipeline
    copies the structure (watermark + hashes, soft delete, mass-deletion guard) and reconciliation views classify every
    object: in sync, pending publish, not published, drifted, undocumented, orphaned.
-3. **Governance.** Changes are change requests: a Data Governance Officer other than the requester approves; the
-   approval writes the definition and a publish job in one transaction (outbox); a batch worker publishes with
-   `SKIP LOCKED` and retries. Every step is audited in an append-only log.
+3. **Governance.** Changes are change requests approved in two stages: first the requester's head of department,
+   found in an HR hierarchy and e-mailed through an outbox, then a Data Governance Officer who is neither the requester
+   nor that head. The final approval writes the definition and a publish job in one transaction (outbox); a batch
+   worker publishes with `SKIP LOCKED` and retries. Every step is audited in an append-only log.
 4. **Intelligence.** Recommendations (rules + item-item collaborative filtering, evaluated on a time-based hold-out)
    and a RAG assistant whose permission filter is inside the pgvector query — 0 restricted leaks on 60 test questions.
    I measured a real embedding model against the mock and reported honestly that it did not win overall.
@@ -33,8 +34,9 @@ local provider behind the interface a Databricks implementation would use.
 ## System design walk-through (whiteboard order)
 
 1. Two sources of truth: UC (structure) and DataHub (definitions) → reconciliation as the bridge.
-2. Write path: UI → API (session identity, role check) → change request → approval transaction → outbox → worker →
-   UC comment (escaped literal) → incremental sync → reconciliation shows IN_SYNC.
+2. Write path: UI → API (session identity, role check) → change request → head-of-department approval (HR hierarchy,
+   e-mail outbox) → final approval transaction → outbox → worker → UC comment (escaped literal) → incremental sync →
+   reconciliation shows IN_SYNC.
 3. Read path: materialized search view with trigram indexes; permission filter in SQL; least-privilege DB role.
 4. Batch vs online split (ADR-003): Python jobs compute (sync, recommendations, embeddings) and write tables; the API
    only reads precomputed results — like Databricks jobs writing tables that BI tools read.
@@ -286,9 +288,10 @@ Each service gets only the variables it needs — the app never sees the databas
 
 **Q40. What do your end-to-end tests cover and how do you avoid flakiness?**
 10 Playwright journeys in Chromium against the production build with their own database: sign-in, browsing, restricted
-data, the two-user approval, the assistant. No retries; locators by role and label; one failure turned out to be the
-documented background refresh after an approval, so the test reloads until the change appears instead of sleeping. I
-also broke the masking rule on purpose to prove the test fails (ADR-036).
+data, the approval journey (three users: requester → head of department → governance), the assistant. No retries;
+locators by role and label; one failure turned out to be the documented background refresh after an approval, so the
+test reloads until the change appears instead of sleeping. I also broke the masking rule on purpose to prove the test
+fails (ADR-036).
 
 **Q41. What does your CI do, and what did you do about supply-chain risk?**
 One job runs every suite sequentially against a PostgreSQL service container (the suites share databases); a second
@@ -328,6 +331,63 @@ were all fine; "where is X" questions with weak retrieval made the model assert 
 it stays opt-in, labelled, and shown above the quotes rather than instead of them. A pass rate without reading the
 outputs would have been a misleading metric.
 
+## Phase 10 questions (notifications, two-stage approval, e-mail)
+
+**Q47. How does a reviewer find out that work is waiting?**
+`GET /api/notifications` (session only, no parameters) counts the requests waiting for the caller — as head of
+department and as Data Governance Officer — with one query over `change_requests` on every call; nothing is stored.
+Requests the caller may not act on (their own, or one they already approved as head of department) are not counted.
+The UI polls every 60 s, on window focus and after an approval. A notifications table would need new grants and could
+drift from the queue, and a WebSocket is new infrastructure for a signal that changes in minutes (ADR-039).
+
+**Q48. How does the system know who the requester's head of department is?**
+From an HR hierarchy table (`hr_employees`, an adjacency list with `reports_to` and `is_department_head`), not from the
+requester. A recursive CTE walks up from the requester and takes the nearest department head, so team leads are
+skipped; a head's own request goes to the next head up; if that is the root (the CEO, no portal account) the request
+goes straight to governance. The HR data is synthetic here and loaded by a validated CLI (one root, no cycles, known
+managers, replaced in one transaction); a real deployment would feed it from the HR system (ADR-040).
+
+**Q49. What if the HR data is incomplete?**
+Submit fails closed with a 409 and the request stays a draft: no HR record (`NO_HR_RECORD`), no head above
+(`NO_HOD`), or a head without an active account (`HOD_UNAVAILABLE`). Routing to a guessed person would give approval
+rights to someone who may have nothing to do with the change, and nobody would notice. A clear error sends the user to
+HR to fix the data — like quarantining rows with an unknown dimension key instead of defaulting it.
+
+**Q50. Why store the head of department on the request instead of looking it up when needed?**
+It is a snapshot taken at submit (`hod_user_id`, `hod_routing`). If the organisation changes, a waiting request is not
+silently moved to someone else or orphaned, and the audit trail shows who was asked and why — the same reason a fact row
+keeps the dimension version that was valid when it happened.
+
+**Q51. How do you enforce separation of duties across two stages?**
+Only the assigned head of department may act at stage 1, whatever their portal role — the right comes from HR. The
+final approver must differ from both the requester and that head (403 `SAME_APPROVER`). The rules are in the API and in
+CHECK constraints, so a forgotten check in a future endpoint is still refused. The head's approval only records
+`hod_approved_at`; definitions change only at the final approval, with the same lock and version checks as before.
+
+**Q52. Why not send the e-mail from the API when the request is submitted?**
+There is no shared transaction between PostgreSQL and the mail server: send first and the transaction may roll back
+(an e-mail about a request that does not exist); commit first and the process may die before sending (no e-mail).
+A slow mail server would also slow down submit. So the submit transaction inserts an `email_outbox` row — ids only, no
+address or text — and a Python job sends it later. Submit and "e-mail queued" happen together or not at all (ADR-041),
+the same outbox pattern as publishing to Unity Catalog.
+
+**Q53. How does the sender avoid losing or duplicating e-mails?**
+It claims one row with `FOR UPDATE SKIP LOCKED`, re-checks that the request still waits for that head (otherwise
+SKIPPED), marks it SENDING with a fresh `claimed_at` and **commits before calling SMTP**, so no lock is held during
+network I/O. Transient errors retry with exponential backoff (FAILED after 5), permanent ones fail at once. If the worker
+dies after the claim, the row is claimed again after a 10-minute lease: the e-mail is never lost but may be sent twice —
+at-least-once, because SMTP and the database cannot commit together. A slow worker that returns after its lease records
+nothing, because the outcome is written only if `claimed_at` is unchanged (fencing). Tested with a fake sender,
+including two concurrent workers and a lease takeover, and once against a real local mail catcher.
+
+**Q54. What did you do about security and privacy in the e-mail?**
+The e-mail contains the request number, object, requester and a link — never the definition or the justification,
+because an e-mail cannot be recalled, may be forwarded and is outside the RESTRICTED masking; the portal shows the
+change after sign-in. Addresses are read from HR at send time and never stored in the outbox, audit or API responses.
+Header injection is blocked by strict address validation, control characters removed from names and the standard
+library refusing line breaks in headers. Delivery goes only to a local catcher (Mailpit, pinned, non-root): any
+`SMTP_HOST` that is not local is refused, and there are no SMTP credentials.
+
 ## STAR stories
 
 **Search latency (Phase 4).** *S:* search was instant on 249 demo objects. *T:* meet p95 < 300 ms at 50,000. *A:* built
@@ -360,6 +420,8 @@ and the write-up says exactly what was decided when.
   (13 of 34 accepted answers on manual review). Evaluation sets are small and synthetic (60 questions, 48 users), so
   differences of a few points are noise.
 - CI is written but has not run on GitHub; HTTPS, a reverse proxy and secret management belong to a real deployment.
+- The HR hierarchy is synthetic; e-mails go only to a local mail catcher, `emails send` is run by hand, and a rare
+  duplicate e-mail is possible (at-least-once). Requesters are not yet told about the outcome.
 - Single-region, single-instance design; the search view refresh is global and would need incremental maintenance for
   very large catalogs.
 
@@ -369,7 +431,7 @@ and the write-up says exactly what was decided when.
 2. Excel upload into change requests; explicit per-user grants for restricted columns.
 3. A sentence-level entailment check (does the cited source support this sentence?) before showing LLM output; gate
    generation on retrieval confidence (threshold chosen on dev).
-4. Scheduler for publish/sync/recommendation jobs; audit export to write-once storage; HTTPS deployment.
+4. Scheduler for publish/sync/recommendation/e-mail jobs; tell requesters about the outcome; audit export to write-once storage; HTTPS deployment.
 
 ## Design decisions to be able to explain
 See [DECISIONS.md](DECISIONS.md): single spec (ADR-001), determinism (ADR-002), one API + batch jobs (ADR-003),
@@ -380,7 +442,8 @@ mastered in DataHub (ADR-018), SQL migrations (ADR-019), sync design (ADR-020), 
 search serving view (ADR-022), read-only API role (ADR-023), permission filtering in SQL (ADR-024), measured search
 performance (ADR-025), server-side sessions (ADR-026), scrypt (ADR-027), roles and separation of duties (ADR-028),
 workflow transactions (ADR-029), publish outbox (ADR-030), behaviour tracking (ADR-031), recommendations (ADR-032),
-RAG assistant (ADR-033), local embedding model (ADR-034), Docker packaging (ADR-035), E2E tests (ADR-036), CI (ADR-037), local LLM (ADR-038).
+RAG assistant (ADR-033), local embedding model (ADR-034), Docker packaging (ADR-035), E2E tests (ADR-036), CI (ADR-037), local LLM (ADR-038), derived review notifications (ADR-039), two-stage
+approval (ADR-040), e-mail outbox (ADR-041).
 
 ## Engineering challenges and lessons learned
 - *Hidden non-determinism:* `.xlsx` files contain timestamps — reproducibility must be tested by hash, not assumed.
@@ -395,4 +458,6 @@ RAG assistant (ADR-033), local embedding model (ADR-034), Docker packaging (ADR-
 - *Check what the benchmark executes:* prepared statements made exact and HNSW search look equally fast (Phase 8a).
 - *Threads are a shared resource:* an idle ONNX thread pool slowed the database on a 2-core machine (Phase 8b).
 - *Report negative results:* the real embedding model and the semantic recommender did not win; both are documented.
+- *A lease needs a fence:* re-claiming stuck jobs after a timeout is not enough; the late worker must check that the job
+  is still its own (`claimed_at`) before recording a result (Phase 10b).
 - *Flaky tests have causes:* a jest-dom set-up race and a background view refresh — fixed at the root, no retries.
