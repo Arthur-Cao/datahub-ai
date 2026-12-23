@@ -145,7 +145,7 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 10b.1 | Migration 017 `email_outbox` (ids only, one per request); queued in the submit transaction | Done (ADR-041) |
 | 10b.2 | `emails send`: `SKIP LOCKED` claim, no lock during SMTP, backoff, lease, fencing, audit; local-only settings | Done |
 | 10b.3 | Mailpit in Docker Compose and CI (pinned, non-root, read-only, 127.0.0.1); e-mail status in the UI | Done |
-| 10b.4 | Tests (Python incl. live Mailpit, API, web), docs, review and commit | In review |
+| 10b.4 | Tests (Python incl. live Mailpit, API, web), docs, review and commit | Done — 399 / 221 / 60 / 10 passed (`3738bc4`) |
 
 ## Milestones
 

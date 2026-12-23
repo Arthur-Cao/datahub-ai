@@ -4,7 +4,7 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
-**Phase 10b — E-mail to the head of department: complete, in review (not committed).** **[Implemented; delivery
+**Phase 10b — E-mail to the head of department: complete** (committed `3738bc4`). **[Implemented; delivery
 Simulated]** Submitting a request that goes to a HOD queues an e-mail in `email_outbox` in the same transaction
 (transactional outbox; ids only, no address or text stored). `python -m datahub_ai emails send` (standard-library
 `smtplib`) claims rows with `SKIP LOCKED`, commits the claim before the SMTP call (no lock during network I/O), retries
@@ -26,7 +26,7 @@ CHECK constraints, migration 016). UI: **Requests → My approvals**, an **Appro
 banner / navigation badge now count both queues (ADR-039 mechanism). `python -m datahub_ai hr load` loads the synthetic
 hierarchy (51 employees, 11 heads, a CEO without account), added to every seed path (API tests, E2E, Docker `init`).
 Tests: Python 366 passed (14 new), API 216 passed (10 new), web 60 passed (4 new), E2E 10 passed (the approval journey
-is now Business User → HOD → DGO). **E-mail to the HOD is Phase 10b [Planned]** (ADR-040).
+is now Business User → HOD → DGO). E-mail to the HOD followed in Phase 10b (ADR-040).
 
 **UI refresh (after Phase 9): complete.** Visual restyle only, no behaviour change: a deep teal
 header with a lime accent stripe and a second white navigation row, a start-page hero with pill buttons, pill-shaped
