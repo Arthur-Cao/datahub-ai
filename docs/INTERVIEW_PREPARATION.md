@@ -25,7 +25,7 @@ local provider behind the interface a Databricks implementation would use.
 4. **Intelligence.** Recommendations (rules + item-item collaborative filtering, evaluated on a time-based hold-out)
    and a RAG assistant whose permission filter is inside the pgvector query — 0 restricted leaks on 60 test questions.
    I measured a real embedding model against the mock and reported honestly that it did not win overall.
-5. **Engineering.** 38 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+ Python
+5. **Engineering.** 39 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+ Python
    tests, ~200 API integration tests, page tests, 10 Playwright journeys, Docker images and a CI workflow.
 6. **What is not real yet.** Unity Catalog is simulated; the LLM summary is opt-in and measured as unreliable on weak
    matches; CI has not run on GitHub yet.

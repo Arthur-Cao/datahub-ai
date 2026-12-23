@@ -1,6 +1,6 @@
 import type {
-  ActivityEvent, AssistantAnswer, AssistantSummary, ChangeRequest, CurrentUser, ObjectType, Overview, PopularList, PublishJobList,
-  PublishJobStatus,
+  ActivityEvent, AssistantAnswer, AssistantSummary, ChangeRequest, CurrentUser, Notifications, ObjectType, Overview, PopularList,
+  PublishJobList, PublishJobStatus,
   RecentTable, RecommendationList, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
 } from "./types";
 
@@ -62,6 +62,7 @@ export const api = {
   requestAction: (id: number, action: "submit" | "withdraw" | "approve" | "reject",
                   body: { version: number; comment?: string }) =>
     request<ChangeRequest>("POST", `/api/change-requests/${id}/${action}`, { body }),
+  notifications: () => get<Notifications>("/api/notifications"),
 
   publishJobs: (p: { status?: PublishJobStatus; page?: number }) => get<PublishJobList>("/api/publish-jobs", { ...p }),
   retryPublishJob: (id: number) =>

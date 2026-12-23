@@ -28,7 +28,9 @@ interface a Databricks implementation would use."*
 1. As `robert.robinson`: open **Order Line Details**, click **Propose** on `quantity`, edit the definition, add a
    justification, **Submit for approval**. Note there is no Approve button for the requester.
    *"Separation of duties: enforced by the API and by a database CHECK."*
-2. As `linda.wolfe`: **Requests → Review queue**, open the request — field diff, history. **Approve**.
+2. As `linda.wolfe`: after sign-in the start page says how many requests are waiting, with a count next to
+   **Requests**. *"Derived from the queue on each call and polled every minute — no notification table to drift."*
+   **Open review queue**, open the request — field diff, history. **Approve**; the count goes down at once.
    *"One transaction with a row lock and a version check: two officers approving at the same moment get one 200 and
    one 409. The approval also inserts a publish job in the same transaction — a transactional outbox."*
 3. Back on the table: the column shows **Pending publish**. Optional (Docker):
@@ -49,7 +51,7 @@ interface a Databricks implementation would use."*
 
 ## 4. Engineering (30 s)
 
-Show the repository: `docs/DECISIONS.md` (38 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
+Show the repository: `docs/DECISIONS.md` (39 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
 (pytest, API integration tests, page tests, 10 Playwright journeys) and the CI workflow.
 
 ## If something goes wrong

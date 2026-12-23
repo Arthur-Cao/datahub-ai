@@ -5,6 +5,7 @@ import { ApiError, api } from "../api/client";
 import type { ChangeRequest, GovernedValues, PublishJobStatus } from "../api/types";
 import { RequestStatusBadge } from "../components/Badges";
 import { ErrorMessage, Loading, RestrictedNote } from "../components/Feedback";
+import { NOTIFICATIONS_KEY } from "../components/Notifications";
 import { formatDateTime } from "../hooks";
 
 const FIELDS: Array<{ key: keyof GovernedValues; label: string; tableOnly?: boolean }> = [
@@ -60,6 +61,7 @@ function RequestView({ r }: { r: ChangeRequest }) {
       setComment("");
       queryClient.setQueryData(["request", r.requestId], updated);
       void queryClient.invalidateQueries({ queryKey: ["requests"] });
+      void queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
       if (updated.status === "APPROVED") {
         void queryClient.invalidateQueries({ queryKey: ["table"] });
         void queryClient.invalidateQueries({ queryKey: ["search"] });

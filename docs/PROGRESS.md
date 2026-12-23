@@ -4,6 +4,12 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
+**Review notifications (after Phase 9): complete, not yet committed.** **[Implemented]** A Data Governance Officer
+sees, after sign-in, how many submitted requests are waiting for their review: a count next to **Requests** and a
+banner on the start page linking to the review queue. Derived from `change_requests` on each call (own requests
+excluded), polled every 60 s, on focus and after approve/reject; no table, migration or new grant (ADR-039). Tests:
+API 206 passed (3 new), web 56 passed (4 new), E2E 10 passed (the approval journey now checks the notification).
+
 **Phase 8c — Optional local LLM: complete** (committed `e435ff2`). **[Implemented, opt-in]** `LLM_PROVIDER=ollama` adds a
 "Write a summary (local LLM)" button (qwen2.5:1.5b-instruct in Ollama on this machine). The model gets only the viewer's
 cited chunks; its output must pass a code validator or the extractive answer is kept. Dataset F (42 answerable
@@ -485,3 +491,4 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 2. Optional LLM follow-ups: gate generation on retrieval confidence (threshold on dev), sentence-level entailment
    check; cross-language support needs a translated evaluation set first.
 3. Optional, any time: re-run the benchmark on an idle machine; run capability checks C1–C10.
+4. Optional: notify a requester when their request is approved or rejected (same derived mechanism as ADR-039).

@@ -128,6 +128,11 @@ export interface RequestSummary {
 
 export interface RequestList { items: RequestSummary[]; total: number; page: number; pageSize: number }
 
+/** GET /api/notifications (ADR-039): derived from the review queue; null for roles that cannot review. */
+export interface Notifications {
+  reviewQueue: { pending: number; oldestSubmittedAt: string | null } | null;
+}
+
 /** Publish jobs (mirrors api/src/publishing/routes.ts). */
 export const PUBLISH_JOB_STATUSES = ["PENDING", "PUBLISHED", "SKIPPED_UNCHANGED", "SUPERSEDED", "FAILED"] as const;
 export type PublishJobStatus = (typeof PUBLISH_JOB_STATUSES)[number];

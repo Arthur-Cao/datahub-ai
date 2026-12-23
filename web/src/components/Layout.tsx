@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { api } from "../api/client";
 import { ME_KEY, ROLE_LABELS, useCan, useMe } from "../auth";
+import { ReviewQueueBadge } from "./Notifications";
 
 const link = ({ isActive }: { isActive: boolean }) =>
   `rounded-md px-3 py-2 text-sm font-medium ${isActive ? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-200"}`;
@@ -47,7 +48,7 @@ export function Layout() {
             <nav className="flex gap-1">
               <NavLink to="/" end className={link}>Catalog</NavLink>
               <NavLink to="/overview" className={link}>Overview</NavLink>
-              <NavLink to="/requests" className={link}>Requests</NavLink>
+              <NavLink to="/requests" className={link}>Requests<ReviewQueueBadge /></NavLink>
               <NavLink to="/assistant" className={link}>Assistant</NavLink>
               {canSeePublishing && <NavLink to="/publishing" className={link}>Publishing</NavLink>}
             </nav>

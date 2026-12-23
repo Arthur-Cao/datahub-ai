@@ -1,8 +1,9 @@
 /**
  * Change-request workflow (Phase 5b): permissions, separation of duties, state machine, optimistic concurrency,
- * concurrent approvals, stale proposals, definition writes, history and audit. Runs after the read-only catalog
+ * concurrent approvals, stale proposals, definition writes, history, audit and the review notification count. Runs after the read-only catalog
  * tests (it changes governed definitions); each test uses its own objects.
  */
+import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import type { Database } from "../src/db.js";
@@ -361,6 +362,51 @@ describe("publish queue (ADR-030)", () => {
       "SELECT action, actor_user_id FROM audit_logs WHERE entity_type = 'PUBLISH_JOB' AND entity_id = $1",
       [String(a.publishJob.jobId)]);
     expect(audit).toEqual({ action: "PUBLISH_RETRY_REQUESTED", actor_user_id: "U011" });
+  });
+});
+
+describe("notifications (ADR-039)", () => {
+  const IB = "ecommerce_dev.inventory.inventory_balance";
+  const pending = async (agent: Agent) => {
+    const res = await agent.get("/api/notifications");
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.reviewQueue as { pending: number; oldestSubmittedAt: string | null } | null;
+  };
+
+  it("tells a reviewer how many requests wait for them, and follows submit, approve and reject", async () => {
+    const before = (await pending(governance))!.pending;
+    const before2 = (await pending(governance2))!.pending;   // differs if earlier tests left own requests pending
+    const { rows: [q] } = await owner.query<{ n: number; oldest: Date | null }>(
+      `SELECT count(*)::int AS n, min(submitted_at) AS oldest FROM change_requests
+        WHERE status = 'PENDING_APPROVAL' AND requester_id <> (SELECT user_id FROM users WHERE username = $1)`,
+      [USERS.governance]);
+    expect(before).toBe(q!.n);
+
+    const a = await create(business, `${IB}.reorder_point`, "Stock level at which a new order is placed.", { submit: true });
+    const b = await create(business, `${IB}.safety_stock_quantity`, "Buffer stock kept against demand spikes.", { submit: true });
+    expect((await pending(governance))!.pending).toBe(before + 2);
+    expect((await pending(governance2))!.pending).toBe(before2 + 2);     // every reviewer is told about them
+
+    expect((await act(governance, a.requestId, "approve", { version: a.version })).status).toBe(200);
+    expect((await pending(governance))!.pending).toBe(before + 1);
+    expect((await act(governance, b.requestId, "reject", { version: b.version, comment: "Too vague." })).status).toBe(200);
+    expect((await pending(governance))!.pending).toBe(before);
+  });
+
+  it("does not count a reviewer's own requests (they may not review them), but other reviewers see them", async () => {
+    const before = (await pending(governance))!.pending;
+    const before2 = (await pending(governance2))!.pending;
+    const own = await create(governance, `${IB}.in_transit_quantity`, "Units shipped but not yet received.", { submit: true });
+    expect(own.status).toBe("PENDING_APPROVAL");
+    expect((await pending(governance))!.pending).toBe(before);
+    expect((await pending(governance2))!.pending).toBe(before2 + 1);
+  });
+
+  it("gives other roles no review queue, takes no parameters and needs a session", async () => {
+    for (const agent of [business, engineer, admin]) expect(await pending(agent)).toBeNull();
+    expect((await governance.get("/api/notifications").query({ userId: "someone-else" })).status).toBe(400);
+    expect((await business.get("/api/notifications").query({ role: "DATA_GOVERNANCE_OFFICER" })).status).toBe(400);
+    expect((await request(app).get("/api/notifications")).status).toBe(401);
   });
 });
 

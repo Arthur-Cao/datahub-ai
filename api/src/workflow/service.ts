@@ -371,6 +371,19 @@ export async function listRequests(db: Queryable, actor: AuthUser,
   return { items: page.rows, total: count.rows[0]?.n ?? 0, page: p.page, pageSize: p.pageSize };
 }
 
+/**
+ * Notifications are derived, not stored (ADR-039): what the signed-in user can act on right now. A Data Governance
+ * Officer is told how many submitted requests are waiting for review, excluding their own (they may not review those).
+ * Other roles have no review queue: null, so every page can call this without a 403.
+ */
+export async function getNotifications(db: Queryable, actor: AuthUser) {
+  if (!can(actor.role, "change-request:review")) return { reviewQueue: null };
+  const { rows: [r] } = await db.query<{ pending: number; oldestSubmittedAt: Date | null }>(
+    `SELECT count(*)::int AS pending, min(submitted_at) AS "oldestSubmittedAt"
+       FROM change_requests WHERE status = 'PENDING_APPROVAL' AND requester_id <> $1`, [actor.userId]);
+  return { reviewQueue: { pending: r?.pending ?? 0, oldestSubmittedAt: r?.oldestSubmittedAt ?? null } };
+}
+
 export async function listAudit(db: Queryable, p: { entityType?: string; entityId?: string; action?: string; limit: number }) {
   const { rows } = await db.query(
     `SELECT a.audit_id::float8 AS "auditId", a.occurred_at AS "occurredAt", a.action, a.entity_type AS "entityType",

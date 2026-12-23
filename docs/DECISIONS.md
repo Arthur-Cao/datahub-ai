@@ -637,3 +637,25 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   and "verify against the sources". Ollama ran in Docker for the measurements (`ollama/ollama`, version 0.40.25,
   port bound to 127.0.0.1); the compose `app` service reaches a host Ollama through `host.docker.internal`.
   Cross-language questions are documented only (see EVALUATION.md), not implemented.
+
+## ADR-039 Review notifications are derived from the queue and polled — Accepted (after Phase 9)
+
+- **Context:** a Business User submits a change request, but nothing tells a Data Governance Officer (DGO) that work
+  is waiting; they have to open **Requests → Review queue** to find out.
+- **Decision:**
+  1. **Derived, not stored.** `GET /api/notifications` (session required, no parameters) answers
+     `{ reviewQueue: { pending, oldestSubmittedAt } }` for roles with `change-request:review`, computed on each call
+     with one parameterised query over `change_requests` (`status = 'PENDING_APPROVAL'`, served by the existing
+     `(status, submitted_at)` index). Other roles get `{ reviewQueue: null }` (not 403), so any page may call it.
+  2. **Only what the user can act on.** The DGO's own requests are excluded: they may not review them (ADR-029).
+  3. **Polling.** The UI asks only when the user may review, every 60 s, on window focus and right after an approval
+     or rejection. It shows a count next to **Requests** and a banner on the start page linking to the review queue;
+     both disappear when the queue is empty.
+- **Alternatives:** a `notifications` table with read/unread state (needs a migration, INSERT/UPDATE grants for the
+  API, and can drift from the queue; per-user read state is not needed for a queue that empties itself); WebSocket or
+  server-sent events (a long-lived connection and new infrastructure for a signal that changes in minutes); e-mail
+  (an outside service; out of scope).
+- **Consequences:** the count always matches the review queue; no schema change, no new grant, no new dependency. A
+  DGO learns about a new request within a minute while the app is open, at once after signing in. Not covered: telling
+  a requester that their request was approved or rejected (same mechanism, planned), and notifying users who are not
+  signed in.

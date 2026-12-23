@@ -146,3 +146,49 @@ describe("request lists", () => {
     expect(new URL(String(callsTo(fetchMock, "/api/change-requests")[0]![0])).searchParams.get("scope")).toBe("mine");
   });
 });
+
+describe("review notifications (ADR-039)", () => {
+  const queue = (pendingCount: number) => () => ({
+    body: { reviewQueue: { pending: pendingCount, oldestSubmittedAt: pendingCount ? "2026-12-20T08:00:00Z" : null } },
+  });
+
+  it("tells a reviewer on the start page and in the navigation how many requests wait for review", async () => {
+    mockApi({ "/api/notifications": queue(3) }, { user: reviewer });
+    const { location } = renderApp("/");
+    const banner = (await screen.findByText(/are waiting for your review/)).closest("[role=status]") as HTMLElement;
+    expect(banner).toHaveTextContent("3 change requests are waiting for your review · oldest submitted");
+    expect(screen.getByLabelText("3 change requests waiting for your review")).toHaveTextContent("3");
+    await userEvent.click(within(banner).getByRole("link", { name: "Open review queue" }));
+    await waitFor(() => expect(location.current).toBe("/requests?scope=review"));
+  });
+
+  it("shows nothing when the queue is empty", async () => {
+    const fetchMock = mockApi({ "/api/notifications": queue(0) }, { user: reviewer });
+    renderApp("/");
+    await waitFor(() => expect(callsTo(fetchMock, "/api/notifications")).toHaveLength(1));
+    expect(await screen.findByRole("heading", { name: "Metadata catalog" })).toBeInTheDocument();
+    expect(screen.queryByText(/waiting for your review/)).toBeNull();
+  });
+
+  it("does not ask for notifications for a role that cannot review", async () => {
+    const fetchMock = mockApi({ "/api/notifications": queue(3) });
+    renderApp("/");
+    expect(await screen.findByRole("heading", { name: "Metadata catalog" })).toBeInTheDocument();
+    expect(callsTo(fetchMock, "/api/notifications")).toHaveLength(0);
+    expect(screen.queryByText(/waiting for your review/)).toBeNull();
+  });
+
+  it("re-reads the count after an approval, so the badge goes down at once", async () => {
+    let count = 1;
+    const fetchMock = mockApi({
+      "/api/notifications": () => queue(count)(),
+      "/api/change-requests/7/approve": () => { count = 0; return { body: { ...pending, status: "APPROVED", version: 3, allowedActions: [] } }; },
+      "/api/change-requests/7": () => ({ body: pending }),
+    }, { user: reviewer });
+    renderApp("/requests/7");
+    expect(await screen.findByLabelText("1 change request waiting for your review")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(screen.queryByLabelText(/waiting for your review/)).toBeNull());
+    expect(callsTo(fetchMock, "/api/notifications").length).toBeGreaterThanOrEqual(2);
+  });
+});

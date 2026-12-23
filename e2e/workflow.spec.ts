@@ -4,7 +4,7 @@ import { columnRow, newUserPage, signIn } from "./helpers";
 
 const TABLE = "/tables/ecommerce_dev.inventory.stock_movement";
 
-test("a Business User proposes a change, a DGO approves it, the definition changes (ADR-029)", async ({ page, browser }) => {
+test("a Business User proposes a change, the DGO is notified and approves it, the definition changes (ADR-029)", async ({ page, browser }) => {
   const marker = `clarified by E2E ${Date.now()}`;
   await signIn(page, USERS.requester, TABLE);
   await page.getByRole("link", { name: "Propose change to product_id" }).click();
@@ -17,9 +17,18 @@ test("a Business User proposes a change, a DGO approves it, the definition chang
   await expect(page.getByText("Pending approval").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve" })).toHaveCount(0);   // no self-review
 
-  const dgo = await newUserPage(browser, USERS.governance, requestUrl);
+  // After sign-in the DGO is told that a request is waiting (ADR-039): a banner on the start page and a count in the
+  // navigation. The E2E database loads no sample requests, so this one is the only one waiting.
+  const dgo = await newUserPage(browser, USERS.governance, "/");
+  await expect(dgo.getByText("1 change request is waiting for your review", { exact: false })).toBeVisible();
+  const badge = dgo.getByLabel("1 change request waiting for your review");
+  await expect(badge).toHaveText("1");
+  await dgo.getByRole("link", { name: "Open review queue" }).click();
+  await expect(dgo).toHaveURL(/\/requests\?scope=review$/);
+  await dgo.getByRole("link", { name: `#${requestUrl.split("/").at(-1)}` }).click();
   await dgo.getByRole("button", { name: "Approve" }).click();
   await expect(dgo.getByText("Approved").first()).toBeVisible();
+  await expect(dgo.getByLabel(/waiting for your review/)).toHaveCount(0);  // re-read right after the approval
 
   // The table page reads the search view, refreshed in the background after an approval (ADR-029: not inside the
   // approval transaction), so the change appears within moments, not instantly -- reload like a user would.

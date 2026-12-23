@@ -97,6 +97,8 @@ explain it in technical interviews.
   `tests/fixtures/local_embedding_vectors.json` with `python -m scripts.rag.make_local_fixture` if the model changes.
   Local-model tests skip when the files are absent. Choose recommendation weights on a validation window, never the
   hold-out.
+- Notifications (ADR-039): derived from `change_requests` on each `GET /api/notifications` (session only, no
+  parameters), never stored; a reviewer's own requests are not counted; the UI polls (60 s, focus, after approve/reject).
 - API test files run in alphabetical order (custom sequencer): `workflow.test.ts` changes definitions and runs last.
 - Browser E2E tests (ADR-036): Playwright + Chromium in `e2e/`, against the compiled API serving the built UI on
   127.0.0.1:3100 with its own database `POSTGRES_E2E_DB` (rebuilt by `e2e/prepare.ts` before Playwright starts). Locate by

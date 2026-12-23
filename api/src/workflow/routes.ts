@@ -1,5 +1,6 @@
 /**
- * /api/change-requests and /api/audit-logs (Phase 5b). All routes need a session; the actor is always the
+ * /api/change-requests and /api/audit-logs (Phase 5b), /api/notifications (review queue count, ADR-039).
+ * All routes need a session; the actor is always the
  * signed-in user (currentUser), never an ID from the request. State-changing routes take the request `version` the
  * client last saw (optimistic concurrency) and answer 409 if it is out of date.
  */
@@ -10,8 +11,8 @@ import type { Database } from "../db.js";
 import { REQUEST_STATUSES } from "./stateMachine.js";
 import type { SearchRefresher } from "./searchRefresher.js";
 import {
-  approveRequest, createRequest, editRequest, getRequest, listAudit, listRequests, rejectRequest, submitRequest,
-  withdrawRequest,
+  approveRequest, createRequest, editRequest, getNotifications, getRequest, listAudit, listRequests, rejectRequest,
+  submitRequest, withdrawRequest,
 } from "./service.js";
 
 const IDENT = "[a-z_][a-z0-9_]*";
@@ -100,6 +101,12 @@ export function workflowRouter(db: Database, refresher: SearchRefresher): Router
     const { version, comment: c } = rejectBody.parse(req.body);
     await rejectRequest(db, currentUser(res), id, version, c);
     res.json(await getRequest(db, currentUser(res), id));
+  });
+
+  // Polled by the UI (every 60 s and on focus). No parameters: the user comes only from the session.
+  r.get("/notifications", async (req, res) => {
+    z.object({}).strict().parse(req.query);
+    res.json(await getNotifications(db, currentUser(res)));
   });
 
   r.get("/audit-logs", requirePermission("audit:read"), async (req, res) => {

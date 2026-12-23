@@ -9,6 +9,7 @@ import {
 import { ActivityPanels } from "../components/ActivityPanels";
 import { SensitivityBadge, StatusBadge, statusLabel } from "../components/Badges";
 import { ErrorMessage, Loading, RestrictedNote } from "../components/Feedback";
+import { ReviewQueueBanner } from "../components/Notifications";
 import { formatTotal, Pagination } from "../components/Pagination";
 import { useDebouncedValue } from "../hooks";
 import { useTrack } from "../tracking";
@@ -85,6 +86,8 @@ export function CatalogPage() {
         <h1 className="text-2xl font-semibold tracking-tight">Metadata catalog</h1>
         <p className="text-sm text-slate-600">Search tables and columns by name, business name or definition.</p>
       </div>
+
+      <ReviewQueueBanner />
 
       <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <label className="block">
