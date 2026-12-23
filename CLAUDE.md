@@ -101,6 +101,9 @@ explain it in technical interviews.
 - Browser E2E tests (ADR-036): Playwright + Chromium in `e2e/`, against the compiled API serving the built UI on
   127.0.0.1:3100 with its own database `POSTGRES_E2E_DB` (rebuilt by `e2e/prepare.ts` before Playwright starts). Locate by
   role/label; no retries; wait for documented eventual consistency by reloading, never with fixed sleeps.
+- CI (ADR-037): `.github/workflows/ci.yml` runs every suite sequentially against a throwaway PostgreSQL service plus a
+  Docker Compose smoke job. Actions are pinned to commit SHAs; `permissions: contents: read`; CI uses test-only passwords
+  written in the workflow, never the real `.env` or GitHub Secrets. Never push without approval.
 - Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
   (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.

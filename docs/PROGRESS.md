@@ -4,10 +4,12 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
-**Phase 9b — Browser end-to-end tests: complete, awaiting commit.** 10 Playwright tests (Chromium) drive the
-production build (compiled API serving the built UI, own database `datahub_e2e`) through sign-in, catalog browsing,
-the RESTRICTED rules, the approval workflow between two users and the assistant; 3 consecutive green runs, and a
-deliberate masking regression was caught. Phases 9c (GitHub Actions CI) and 9d (portfolio docs) are **[Planned]**.
+**Phase 9c — Continuous integration: in progress.** `.github/workflows/ci.yml` is written and checked locally (YAML
+parses, actions pinned to commit SHAs, Git history free of the real secrets); it has **not run yet** — it needs the
+GitHub repository and an approved push. "CI green" is not claimed until a run on GitHub passes.
+
+**Phase 9b — Browser end-to-end tests: complete** (committed `316eade`). 10 Playwright tests (Chromium) against the
+production build; 3 consecutive green runs; a deliberate masking regression was caught.
 
 **Phase 9a — Docker Compose packaging: complete** (committed `1d99e99`). `docker compose --profile app up -d --build
 --wait` starts the whole application from an empty volume (125 s).
@@ -47,7 +49,15 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 9b (2026-12-23, not yet committed)
+### Phase 9c (2026-12-23, in progress)
+- **[Implemented, not yet run]** `.github/workflows/ci.yml`: job `tests` (pgvector service container; Python 3.14,
+  Node.js 24; typecheck → pytest → API → web → audit → E2E, sequential; Playwright report uploaded on failure) and job
+  `docker` (Compose stack build + start + smoke test); `permissions: contents: read`; actions pinned to commit SHAs;
+  throwaway CI passwords, no GitHub Secrets (ADR-037).
+- Local checks: YAML parsed in a throwaway container (2 jobs, 13 + 6 steps, every action SHA-pinned); full-history scan
+  for the three `.env` values: 0 hits in 16 commits and their messages, `.env` never committed.
+
+### Phase 9b (committed `316eade`, 2026-12-23)
 - New dev dependency `@playwright/test` 1.66.1 (root); Chromium via `npx playwright install chromium` (~1 GB unpacked,
   outside the repository). `npm audit` 0.
 - **[Implemented]** `e2e/`: `playwright.config.ts` (webServer = `node api/dist/server.js` with `WEB_DIST_DIR`, port
@@ -427,7 +437,7 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Phase 9c — GitHub Actions CI (needs a GitHub repository and an approved push); then 9d portfolio docs.
+1. Phase 9c — create the GitHub repository, approve the push, get the first CI run green; then 9d portfolio docs.
 2. Phase 8c (optional) — a local LLM (Ollama) that writes answers only from the cited chunks, with the same
    evaluation and leak checks; cross-language handling (after approval).
 3. Optional, any time: re-run the benchmark on an idle machine; run capability checks C1–C10.

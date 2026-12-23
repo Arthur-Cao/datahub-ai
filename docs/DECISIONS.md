@@ -569,3 +569,29 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   `%LOCALAPPDATA%\ms-playwright`, outside the repository). Failure traces and screenshots go to the git-ignored
   `test-results/` and `playwright-report/`. Do not run the E2E suite at the same time as the Python or API suites
   (shared CPU; the data set-up uses the same Python jobs).
+
+## ADR-037 Continuous integration with GitHub Actions — Accepted (Phase 9c)
+
+- **Context:** every suite so far ran by hand on one Windows laptop. Phase 9 requires "CI green": the same checks on
+  a clean machine for every change, and proof that the Docker stack (ADR-035) starts on Linux.
+- **Decision:** one workflow, `.github/workflows/ci.yml`, on push to `main`, pull requests and manual runs; a newer
+  run on the same ref cancels the older one.
+  1. **Job `tests`** (ubuntu-24.04): a `pgvector/pgvector:1.0.0-pg17` service container, Python 3.14 + Node.js 24 with
+     dependency caches, then **sequentially** typecheck → pytest → API tests → web tests → `npm audit --audit-level=high`
+     → Chromium install → E2E (the suites share databases, so they never run in parallel; CLAUDE.md). On failure the
+     Playwright report and traces are uploaded (7 days). Local-model tests skip (no `models/` in CI), as by default.
+  2. **Job `docker`** (in parallel): writes a CI `.env`, `docker compose --profile app up --build --wait`, smoke test
+     (health, SPA deep link, sign-in 200, anonymous search 401), `down -v`. The runner user is not uid 1000, so the
+     bind-mounted `local_data/` is made writable first.
+  3. **Supply chain and privilege:** `permissions: contents: read`; every third-party action pinned to a full commit
+     SHA (tag in a comment), because a tag can be moved to other code; `ONNXRUNTIME_NODE_INSTALL=skip`.
+  4. **No secrets:** the database passwords are throwaway values written in the workflow — the database exists only
+     inside the disposable runner — so no GitHub Secrets are needed and the developer's `.env` is never used.
+     Before the first push the whole Git history was scanned for the real `.env` values (0 hits in 16 commits, `.env`
+     never committed).
+- **Alternatives:** separate parallel jobs per suite (faster, but each needs its own database and set-up, and the
+  suites' shared-database rule would have to change); `act` to run the workflow locally (another tool, and only an
+  approximation of GitHub's runners); version tags instead of SHAs (simpler, weaker against a moved tag).
+- **Consequences:** CI needs a GitHub repository; it is free for public repositories and fits the free minutes of a
+  private one (~2,000 min/month). The workflow cannot be fully tested before it runs on GitHub; the first runs may
+  need Linux-specific fixes. Pinned SHAs must be updated deliberately (e.g. with Dependabot later).

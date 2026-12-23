@@ -503,3 +503,27 @@ search view; the test now reloads until the change appears, like a user, with a 
 ### Prove the test can fail
 After the suite was green, the masking rule was broken on purpose: the permissions test failed, so it really guards
 the rule. Then the change was reverted.
+
+## Phase 9c
+
+### What CI gives you
+Continuous integration runs the same checks on a clean machine for every push and pull request — like a scheduled
+validation job on a fresh cluster, so "works on my laptop" (installed tools, a warm cache, Windows paths) cannot hide a
+problem. A red build blocks a bad change before anyone relies on it.
+
+### Service containers
+The job starts PostgreSQL (the same pgvector image as locally) next to the runner, waits for its health check and
+throws it away afterwards: every run starts from an empty database.
+
+### Why the suites still run one after another
+They share databases (`datahub_test`, `datahub_e2e`) and reset them; running them in parallel would make them destroy
+each other's data. Parallelism is used where it is safe: the Docker job runs next to the test job.
+
+### Supply-chain hygiene
+`uses: actions/checkout@<40-character SHA>` pins the exact code of a third-party action; a tag like `v7` can be moved
+by whoever controls that repository. `permissions: contents: read` means a compromised step still cannot push code.
+
+### Test values are not secrets
+The CI passwords protect a database that lives for a few minutes inside a disposable runner, so they can sit in the
+workflow file. Real secrets would go into GitHub Secrets — and before publishing a repository, scan the whole Git
+history, not just the current files: deleting a file does not remove it from old commits.

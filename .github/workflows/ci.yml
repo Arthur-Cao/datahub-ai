@@ -1,0 +1,131 @@
+# Continuous integration (Phase 9c, ADR-037): every push to main, every pull request, or by hand.
+# Job `tests` runs every suite one after another against a throwaway PostgreSQL service (the suites share databases,
+# CLAUDE.md); job `docker` builds the images and starts the Compose stack. The passwords below exist only inside the
+# disposable runner: they are test values, not secrets, and the real .env is never used here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read          # least privilege: the workflow cannot write to the repository
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Throwaway CI-only values (database lives and dies with the runner).
+  POSTGRES_HOST: 127.0.0.1
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: datahub
+  POSTGRES_USER: datahub_app
+  POSTGRES_PASSWORD: ci-owner-password-not-a-secret
+  POSTGRES_TEST_DB: datahub_test
+  POSTGRES_BENCH_DB: datahub_bench
+  POSTGRES_E2E_DB: datahub_e2e
+  POSTGRES_API_USER: datahub_api
+  POSTGRES_API_PASSWORD: ci-api-password-not-a-secret
+  DEMO_USER_PASSWORD: ci-demo-password-not-a-secret
+  METADATA_PROVIDER: mock
+  EMBEDDING_PROVIDER: mock
+  ONNXRUNTIME_NODE_INSTALL: skip     # no CUDA/TensorRT download (~285 MB); everything runs on CPU
+  PYTHONUTF8: "1"
+
+jobs:
+  tests:
+    name: Python, API, web and E2E tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg17
+        env:
+          POSTGRES_DB: datahub
+          POSTGRES_USER: datahub_app
+          POSTGRES_PASSWORD: ci-owner-password-not-a-secret
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U datahub_app -d datahub"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1          # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0      # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce        # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Python environment (.venv, as the test set-up scripts expect)
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+      - name: Node.js dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Type check (api, web, e2e)
+        run: npm run typecheck
+      - name: Python tests
+        run: .venv/bin/python -m pytest -q
+      - name: API tests
+        run: npm run test:api
+      - name: Web tests
+        run: npm run test:web
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: End-to-end tests (builds API and UI)
+        run: npm run test:e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  docker:
+    name: Docker Compose stack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1          # v7.0.1
+      - name: Write a CI .env (test values only)
+        run: |
+          {
+            echo "POSTGRES_DB=$POSTGRES_DB"; echo "POSTGRES_USER=$POSTGRES_USER"; echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD"
+            echo "POSTGRES_API_USER=$POSTGRES_API_USER"; echo "POSTGRES_API_PASSWORD=$POSTGRES_API_PASSWORD"
+            echo "DEMO_USER_PASSWORD=$DEMO_USER_PASSWORD"; echo "APP_PORT=8080"
+          } > .env
+          # The containers run as uid 1000; the runner user is not, so the bind-mounted folders must be writable.
+          mkdir -p local_data models && chmod 777 local_data
+      - name: Build and start (init + app)
+        run: docker compose --profile app up -d --build --wait --wait-timeout 300
+      - name: Smoke test
+        run: |
+          set -eu
+          curl -fsS http://127.0.0.1:8080/api/health
+          curl -fsS http://127.0.0.1:8080/tables/ecommerce_dev.sales.order_details | grep -q '<div id="root">'
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+                 -H 'Origin: http://127.0.0.1:8080' -d "{\"username\":\"jill.rhodes\",\"password\":\"$DEMO_USER_PASSWORD\"}" \
+                 http://127.0.0.1:8080/api/auth/login)
+          test "$code" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/search)" = 401
+          docker compose --profile app logs init | tail -5
+      - name: Logs on failure
+        if: failure()
+        run: docker compose --profile app logs --no-color | tail -200
+      - name: Stop
+        if: always()
+        run: docker compose --profile app down -v
