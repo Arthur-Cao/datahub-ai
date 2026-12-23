@@ -204,4 +204,15 @@ export interface AssistantAnswer {
   embeddingModel: string;
   embeddingLabel: string;
   answerer: string;
+  /** The local LLM the API can use for /summarize (Phase 8c), or null when none is configured. */
+  llmModel?: string | null;
 }
+/** Optional local-LLM rewrite of an ANSWER (mirrors api/src/assistant/llm.ts); text is null unless status is OK. */
+export interface AssistantGeneration {
+  status: "OK" | "REJECTED" | "TIMEOUT" | "UNAVAILABLE" | "BUSY";
+  text: string | null;
+  model: string;
+  reason?: string;
+  ms: number;
+}
+export interface AssistantSummary extends AssistantAnswer { generation: AssistantGeneration | null }

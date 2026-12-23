@@ -14,6 +14,23 @@ with `enable_indexscan = off, enable_bitmapscan = off` for the session to show w
 The synthetic vocabulary is small (~40 words), so a "common" keyword such as `transaction` matches 14,038 of 50,000
 objects (28 %) — a deliberately harsh case; real definitions are far more varied.
 
+### Phase 8c: local LLM summaries (Ollama on CPU, 2026-12-23)
+
+Host: i7-7600U (2 cores / 4 threads), no usable GPU; Ollama 0.40.25 in Docker Desktop (4 CPUs, 7.7 GB). Prompts are
+the real ones built from dataset-F retrievals (mean 291 prompt tokens, 29 output tokens). One generation at a time.
+Latency is per `/summarize` generation, excluding the one-off model load. Reproduce: `npm run llm:eval -w api`.
+
+| Model | Questions | p50 | p95 | Max | Prompt tok/s | Output tok/s | Model load | Container RAM |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| qwen2.5:1.5b-instruct (run 1) | 42 | 13.3 s | 25.5 s | 28.0 s | 34.7 | 4.9 | 7–31 s | 2.8 GB |
+| qwen2.5:1.5b-instruct (run 2) | 42 | 11.9 s | 17.2 s | 19.3 s | 47.2 | 5.3 | 8.6 s | — |
+| llama3.2:3b (spike) | 5 | 30.9 s | 56.5 s | 56.5 s | 22.0 | 2.7 | 117 s | 5.2 GB |
+
+Model load is the first call after Ollama starts (31 s cold, 7–9 s when the files are in the OS cache); `keep_alive`
+15 min keeps the model in memory. The two qwen runs differ by up to 30 % on the same prompts: the laptop was also running
+other work, so treat these as orders of magnitude (10–25 s), not precise figures. No timeouts at `LLM_TIMEOUT_MS`
+60 s. This is why generation is on demand (a button), not part of every question.
+
 ### Phase 8b: local embedding model (all-MiniLM-L6-v2, ONNX Runtime, 2026-12-22) — heavily loaded host
 
 Host CPU at 100 % during all of these runs (other desktop programs), so absolute times are upper bounds.

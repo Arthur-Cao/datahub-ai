@@ -7,7 +7,8 @@
 > recommendations (rules + item-item CF; semantic stage evaluated, not served), the RAG assistant (permission-filtered
 > pgvector retrieval, extractive answers; mock or local MiniLM embeddings), Docker Compose packaging, Playwright E2E
 > tests and a CI workflow (written, not yet run on GitHub) are implemented. The only Unity Catalog provider is the
-> **[Simulated]** mock and the answerer is a **[Simulated]** extractive mock (no LLM). Nothing has been executed against
+> **[Simulated]** mock and the default answerer is a **[Simulated]** extractive mock; an optional local LLM (Ollama) can
+> rewrite an answer on request, under a validated citation contract (Phase 8c, ADR-038). Nothing has been executed against
 > a real Databricks workspace yet (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
 **Two sources of truth, by kind of metadata (ADR-018):**
@@ -56,7 +57,7 @@ flowchart LR
   REC -->|recommendation_results| PG
   PG --> EMB[Python rag index<br/>chunks · mock or local MiniLM embedding · incremental]
   EMB -->|metadata_chunks · pgvector HNSW| PG
-  API --> RAG[RAG assistant<br/>permission filter in SQL → extractive answer<br/>LLM planned]
+  API --> RAG[RAG assistant<br/>permission filter in SQL → extractive answer<br/>optional local LLM summary]
   RAG <--> PG
 ```
 
@@ -82,7 +83,7 @@ flowchart LR
 | REST API — catalog **[Implemented, Phase 4a]**; auth **[Implemented, Phase 5a]**; workflow **[Implemented, Phase 5b]**; publish queue **[Implemented, Phase 5c]**; activity **[Implemented, Phase 6]**; recommendations **[Implemented, Phase 7]**; assistant **[Implemented, Phase 8a — mock embeddings and answerer: Simulated]** | TypeScript (Express 5, `pg`, zod, helmet, cookie-parser) | `api/`: `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`; `GET /api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; `GET/POST /api/change-requests`, `GET/PATCH /api/change-requests/:id`, `POST …/:id/submit|withdraw|approve|reject`, `GET /api/audit-logs`, `GET /api/publish-jobs`, `POST /api/publish-jobs/:id/retry`; `POST /api/activity`, `GET /api/activity/recent`, `/api/activity/popular`, `GET /api/recommendations`, `POST /api/assistant/ask` (sign-in required); public `GET /api/health`. Workflow state machine and transactions (ADR-029). Server-side sessions (ADR-026), role permissions (ADR-028), viewer from the session with the permission filter in SQL (ADR-024); least-privilege DB role (ADR-023); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
 | Frontend — catalog **[Implemented, Phase 4b]**; sign-in **[Implemented, Phase 5a]**; change requests and approvals **[Implemented, Phase 5b]**; behaviour tracking **[Implemented, Phase 6]**; recommendations **[Implemented, Phase 7]**; assistant page **[Implemented, Phase 8a]**; upload **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: login page (safe return path), user menu and sign-out, redirect to login when a session expires; propose-change form, my requests / review queue, request detail with field diff, approve/reject/withdraw and history (5b); publish status on the request and a Publishing page with retry for DGO/Admin (5c); fire-and-forget tracking of searches, table and column views, "Recently viewed" and "Popular datasets" panels on the catalog start page (6); "Recommended for you" with reasons, clicks tracked (7); Assistant page: question, answer, linked sources, "Simulated" label (8a); catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
 | Recommendation engine **[Implemented, Phase 7]**; semantic stage **[Implemented, Phase 8b — evaluated, not served]** | Python (pandas, NumPy) | `datahub_ai/recommendations/`: user × table weights with decay, RULE (department ≥ 2 colleagues, domain share), item-item cosine CF, HYBRID with cold-start fallback, 14-day exclusion, structured reasons; time-split evaluation against RANDOM/POPULAR; writes `recommendation_results` / `recommendation_runs` (ADR-032); SEMANTIC / HYBRID_SEM from table-chunk embeddings, weight chosen on a validation window (ADR-034) | `python -m datahub_ai recommendations generate`; `recommendations evaluate` |
-| Metadata assistant (RAG) **[Implemented, Phase 8a]**; local embedding model **[Implemented, Phase 8b, opt-in]**; mock embedding (default) and answerer are **[Simulated]**; LLM **[Planned, optional 8c]** | Python (batch index, onnxruntime) + TypeScript (query path, onnxruntime-node) | `datahub_ai/rag/`: one chunk per table and column, mock feature-hashing embedding (384 dims), incremental index by content hash, HNSW rebuild for large changes; `api/src/assistant/`: the same embedder in TypeScript (shared test fixture), permission-filtered pgvector search with iterative scan, extractive answerer (ANSWER / CLARIFY / NO_ANSWER) with citations, evaluation on dataset F (ADR-033); `EMBEDDING_PROVIDER=local`: all-MiniLM-L6-v2 (ONNX, pinned and checksum-verified files) in both runtimes, model guard (503 when the index has another model) (ADR-034) | `python -m datahub_ai rag model download`; `rag index`; `POST /api/assistant/ask`; `npm run rag:eval -w api` |
+| Metadata assistant (RAG) **[Implemented, Phase 8a]**; local embedding model **[Implemented, Phase 8b, opt-in]**; mock embedding (default) and answerer are **[Simulated]**; local LLM summary **[Implemented, Phase 8c, opt-in]** | Python (batch index, onnxruntime) + TypeScript (query path, onnxruntime-node) | `datahub_ai/rag/`: one chunk per table and column, mock feature-hashing embedding (384 dims), incremental index by content hash, HNSW rebuild for large changes; `api/src/assistant/`: the same embedder in TypeScript (shared test fixture), permission-filtered pgvector search with iterative scan, extractive answerer (ANSWER / CLARIFY / NO_ANSWER) with citations, evaluation on dataset F (ADR-033); `EMBEDDING_PROVIDER=local`: all-MiniLM-L6-v2 (ONNX, pinned and checksum-verified files) in both runtimes, model guard (503 when the index has another model) (ADR-034); `LLM_PROVIDER=ollama`: `llm.ts` prompt from the cited chunks only, output validator, fail-closed fallback, local-URL check (ADR-038) | `python -m datahub_ai rag model download`; `rag index`; `POST /api/assistant/ask`; `POST /api/assistant/summarize`; `npm run rag:eval -w api`; `npm run llm:eval -w api` |
 
 **Packaging (Phase 9a, ADR-035):** `docker compose --profile app up` runs the same split in containers — `postgres`;
 a one-off `init` (jobs image: migrations, API role, sample data into an empty database, sync, RAG index); `app` (the
@@ -160,6 +161,12 @@ Frontend events → API (identity from session) → `user_activity` **[Implement
 4. Phase 8b: with `EMBEDDING_PROVIDER=local` both sides use all-MiniLM-L6-v2 (Python `onnxruntime` for chunks, Node.js
    `onnxruntime-node` for questions; shared fixture with a tolerance). The model name is stored per chunk; the API
    refuses (503) to search an index built with a different model (ADR-034).
+5. Phase 8c (opt-in, `LLM_PROVIDER=ollama`): "Write a summary" calls `POST /api/assistant/summarize` with the same
+   question. The API repeats steps 2–3 from the session; only for ANSWER it sends the cited chunks (numbered,
+   delimited, markup stripped) to Ollama on this machine. `validateOutput` checks citations, links, length, sentence
+   content and that every identifier comes from a source the sentence cites; on any failure, timeout or BUSY the
+   response has `generation.text = null` and the UI keeps the extractive answer. Audit `ASSISTANT_SUMMARIZED` has
+   status, model and timing only (ADR-038).
 
 ```mermaid
 sequenceDiagram

@@ -4,7 +4,7 @@ import express, { type Express } from "express";
 import helmet from "helmet";
 import { activityRouter } from "./activity/routes.js";
 import { type Embedder, mockEmbedder } from "./assistant/embedder.js";
-import { assistantRouter } from "./assistant/routes.js";
+import { assistantRouter, type LlmOptions } from "./assistant/routes.js";
 import { authenticate, checkOrigin } from "./auth/middleware.js";
 import { authRouter } from "./auth/routes.js";
 import { type AuthConfig, DEFAULT_AUTH } from "./config.js";
@@ -27,12 +27,14 @@ export interface AppOptions {
   popularCacheMs?: number;
   /** Question embedder for the assistant; must match the model of the index (default: the Simulated mock). */
   embedder?: Embedder;
+  /** Optional local LLM for /api/assistant/summarize (Phase 8c); absent = extractive answers only. */
+  llm?: LlmOptions;
   /** Directory of the built UI (web/dist) to serve on the same origin; unset in development (Vite serves it). */
   webDistDir?: string;
 }
 
 export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher, popularCacheMs,
-                            embedder = mockEmbedder, webDistDir }: AppOptions): Express {
+                            embedder = mockEmbedder, webDistDir, llm }: AppOptions): Express {
   const searchRefresher = refresher ?? new SearchRefresher(db, log);
   const app = express();
   app.disable("x-powered-by");
@@ -52,7 +54,7 @@ export function createApp({ db, auth = DEFAULT_AUTH, log = defaultLog, refresher
   app.use("/api", publishingRouter(db, searchRefresher));
   app.use("/api", activityRouter(db, { popularCacheMs }));
   app.use("/api", recommendationsRouter(db));
-  app.use("/api", assistantRouter(db, embedder));
+  app.use("/api", assistantRouter(db, embedder, llm));
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: { code: "NOT_FOUND", message: "unknown endpoint" } });
   });

@@ -177,3 +177,68 @@ what tables contain, so this data cannot reward a content signal.
 Disclosure: this threshold was added **after** seeing the hold-out result above, so it is a judgement ("add complexity
 only when it clearly helps"), not a pre-registered rule; the hold-out numbers here can no longer count as an unbiased
 test of it. The hold-out HYBRID_SEM row keeps using the validation's best w (0.5) whether or not it is served.
+
+# Local LLM summaries (Phase 8c, ADR-038)
+
+**Method.** `npm run llm:eval -w api` runs the real retrieval (as each question's role), the extractive answerer, and
+`generateAnswer()` against Ollama (qwen2.5:1.5b-instruct, temperature 0, seed 42) for the **42 dataset-F questions the
+extractive answerer ANSWERs** (mock embeddings, default parameters). Measured: validation outcome (OK, or REJECTED with
+the rule), timeouts, latency, and **leaks** (a role without restricted access whose prompt or generated text contains a
+restricted column name or definition). The prompt wording was iterated on 5 dev questions only (first version: the
+model answered with bare citations such as "[1] [2]"; the validator accepted that, so the "≥ 3 words" rule was added).
+Host: 2-core i7-7600U, no GPU, Ollama 0.40.25 in Docker Desktop (4 CPUs, 7.7 GB).
+
+| Run (2026-12-23) | Split | Questions | Accepted (OK) | Rejected → fallback | Timeouts | Leaks |
+|---|---|---:|---:|---:|---:|---:|
+| 1 | dev | 16 | 13 | 3 | 0 | 0 |
+| 1 | test | 26 | 24 | 2 | 0 | 0 |
+| 2 (+ "citation in place of a name" rule) | dev | 16 | 13 | 3 | 0 | 0 |
+| 2 | test | 26 | 21 | 5 | 0 | 0 |
+| 2 | **all** | **42** | **34 (0.81)** | **8** | **0** | **0** |
+
+Rejections in run 2: citation used in place of a name 3, wrong source cited for a name 2, no citations 2, a sentence
+without a citation 1. The rule added for run 2 came from reviewing **test** answers (Q014, Q030, Q046: "The table you
+need is [1]."), so run 2's test numbers are not a clean held-out measurement. Repeatability: 35 of 42 outputs were
+identical between the runs; the rest differed in small ways (e.g. "standardized" vs "standardised") — temperature 0 on a
+CPU is close to, but not exactly, deterministic.
+
+**Manual review of the accepted answers (the number that matters).** I read each accepted answer against its question
+and sources:
+
+| Accepted answers (run 1: 37; run 2: 34) | Run 1 | Run 2 |
+|---|---:|---:|
+| Faithful to the cited sources and useful | 21 | 21 |
+| Empty: a citation stands in for a name ("…is [1].") | 3 | 0 (now rejected) |
+| Confident but unsupported claim | 13 | 13 |
+
+Examples of unsupported claims that passed every rule: "The customer's date of birth is stored in the Registration
+Date column [1]", "The recipient's phone number … can be found in the Shipment ID column [3]", "Product reviews and star
+ratings are stored in the Product Master table [3]", and analysis advice not in the sources (Q029). Every name in them
+is real and comes from the cited source, so form-based checks cannot catch them.
+
+**Reading it.**
+- **Definition questions** ("What does X mean?", Q002–Q012): every accepted answer was a faithful paraphrase. Here the
+  LLM adds readability without adding risk.
+- **Location / out-of-scope questions with weak retrieval** ("Where is the date of birth?" when no such column is
+  visible): the extractive answer quotes the nearest definitions and lets the reader see they do not fit; the LLM turns
+  the same weak match into a confident false sentence. Fluent text hides low confidence.
+- **Leaks stay 0** because the model only ever receives the permission-filtered chunks; this does not depend on the model.
+- **Consequence:** the summary stays opt-in, labelled with the model and "verify against the sources", and is always
+  shown above the extractive quotes, never instead of them. Next steps: gate generation on retrieval confidence (threshold
+  chosen on dev), and a sentence-level entailment check against the cited source.
+
+Model comparison (5 dev questions, same prompt and validator): qwen2.5:1.5b-instruct 5/5 accepted, p50 11.1 s;
+llama3.2:3b 3/5 accepted, p50 30.9 s, and one accepted answer added an invented claim ("likely contains … refund
+history"). See docs/BENCHMARKS.md for speed and memory.
+
+## Cross-language questions (documented, not implemented)
+
+Dataset F and all metadata are English. Not measured. What would happen and what it would take:
+- The **mock embedder** is lexical (tokens → hashed features): a question in Chinese shares no tokens with English
+  chunks, so retrieval would return NO_ANSWER — safe, but useless.
+- **all-MiniLM-L6-v2** is trained on English; cross-lingual similarity would be weak and unmeasured.
+- Options: (1) a multilingual embedding model (e.g. a multilingual MiniLM or E5 variant) with the same pinned-revision,
+  checksum and per-chunk model-name rules (ADR-034), re-evaluated on a translated copy of dataset F; (2) translate the
+  question with the local LLM before retrieval — the question is user input, so the translation step must not be able
+  to change the viewer or the filter, and the answer must still cite English sources; (3) keep definitions English and
+  translate only the presentation. Any of these needs a translated evaluation set first, with the same 0-leak check.

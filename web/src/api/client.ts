@@ -1,5 +1,5 @@
 import type {
-  ActivityEvent, AssistantAnswer, ChangeRequest, CurrentUser, ObjectType, Overview, PopularList, PublishJobList,
+  ActivityEvent, AssistantAnswer, AssistantSummary, ChangeRequest, CurrentUser, ObjectType, Overview, PopularList, PublishJobList,
   PublishJobStatus,
   RecentTable, RecommendationList, RequestList, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
 } from "./types";
@@ -74,4 +74,6 @@ export const api = {
   recommendations: (limit = 5) => get<RecommendationList>("/api/recommendations", { limit }),
 
   ask: (question: string) => request<AssistantAnswer>("POST", "/api/assistant/ask", { body: { question } }),
+  summarize: (question: string) =>
+    request<AssistantSummary>("POST", "/api/assistant/summarize", { body: { question } }),
 };

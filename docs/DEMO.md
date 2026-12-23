@@ -43,11 +43,13 @@ interface a Databricks implementation would use."*
 3. Same question as `linda.wolfe` → `customer_info.mobile_number` is cited.
    *"The permission filter is inside the pgvector query, not applied after top-k, so a Business User never receives a
    restricted chunk — 0 leaks on the 60-question evaluation, asserted in the test suite. The answerer is an honest
-   mock: it quotes approved definitions; a local embedding model is optional, an LLM is future work."*
+   mock: it quotes approved definitions; a local embedding model is optional. With `LLM_PROVIDER=ollama` a local LLM can
+   rewrite the answer on request; its output is validated and falls back to the quotes — and I measured that it still
+   makes confident mistakes on weak matches, so the quotes stay on screen."*
 
 ## 4. Engineering (30 s)
 
-Show the repository: `docs/DECISIONS.md` (37 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
+Show the repository: `docs/DECISIONS.md` (38 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
 (pytest, API integration tests, page tests, 10 Playwright journeys) and the CI workflow.
 
 ## If something goes wrong

@@ -4,9 +4,16 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
+**Phase 8c — Optional local LLM: complete, awaiting commit.** **[Implemented, opt-in]** `LLM_PROVIDER=ollama` adds a
+"Write a summary (local LLM)" button (qwen2.5:1.5b-instruct in Ollama on this machine). The model gets only the viewer's
+cited chunks; its output must pass a code validator or the extractive answer is kept. Dataset F (42 answerable
+questions): 34 accepted, 8 fell back, 0 timeouts, **0 leaks**, p50 11.9 s on CPU; manual review: 21 faithful, **13
+unsupported** — so it stays optional and is shown above the quotes, never instead of them (ADR-038). Cross-language:
+documented only.
+
 **Phase 9 — Testing, deployment, portfolio: complete except the first CI run.** 9a Docker Compose packaging
 (`1d99e99`), 9b Playwright E2E (`316eade`), 9c CI workflow (`393b89a`, written and checked locally, **not yet run** —
-no GitHub repository yet), 9d portfolio documentation (awaiting commit). Phase 9 acceptance criteria: "app runs via
+no GitHub repository yet), 9d portfolio documentation (`fbffd4b`). Phase 9 acceptance criteria: "app runs via
 Docker Compose" **met** (tested from an empty volume); "docs complete" **met**; "CI green" **not met yet** — it needs the
 repository and an approved push.
 
@@ -23,7 +30,7 @@ Re-running dataset F with the local model (parameters re-tuned on dev only): tes
 behaviour accuracy 0.769 (mock 0.821), 0 leaks; paraphrase and out-of-scope questions improve, ambiguous questions get
 worse (docs/EVALUATION.md). Semantic recommendations (**[Implemented]** SEMANTIC, HYBRID_SEM) are evaluated but **not
 served**: on the hold-out HYBRID_SEM 0.396 vs HYBRID 0.431 precision@3. The answerer is still the **[Simulated]**
-extractive one; a local LLM is the optional **Phase 8c [Planned]**.
+extractive one; the optional local LLM followed in Phase 8c.
 
 **Phase 8a — Metadata assistant: complete** (committed `18fbb8a`). Acceptance criteria of Phase 8 (PROJECT_PLAN), all
 tested: retrieval recall@5 and answer behaviour measured on the 60 questions of dataset F with a dev/test split (test:
@@ -51,7 +58,23 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 9d (2026-12-23, not yet committed)
+### Phase 8c (2026-12-23, not yet committed)
+- `api/src/assistant/llm.ts`: `Llm` interface, Ollama client (`/api/chat`, temperature 0, seed 42, 220 output tokens,
+  local-URL check), prompt builder (numbered `<source>` blocks, markup stripped), `validateOutput` (citations exist and
+  cover every sentence, ≥ 3 words per sentence, no links, no citation as a noun, identifiers only from a source the
+  sentence cites), `generateAnswer` (one at a time → BUSY; timeout; fail closed).
+- `POST /api/assistant/summarize` (session, strict body; ANSWER only; 503 `LLM_NOT_CONFIGURED` with the mock); `/ask`
+  returns `llmModel`; audit `ASSISTANT_SUMMARIZED` with status/model/ms only. Config `LLM_PROVIDER` (mock|ollama),
+  `LLM_MODEL`, `OLLAMA_URL`, `LLM_TIMEOUT_MS`; `LLM_API_KEY` removed from `.env.example`. Compose `app` passes them
+  (Ollama via `host.docker.internal`).
+- UI: summary button, generating state, labelled summary above the quotes, fallback reason.
+- `npm run llm:eval -w api` (`api/scripts/llm-eval.ts`): status, rejection reasons, latency, tokens/s, leaks per split.
+- Measured: model spike qwen2.5 1.5B vs llama3.2 3B; two full runs; manual review (docs/EVALUATION.md, BENCHMARKS.md).
+- Tests: `api/test/llm.test.ts` (fake LLM + fake local Ollama server; no Ollama needed, runs in CI) and 3 new web tests.
+- Docs: ADR-038; EVALUATION (LLM + cross-language section), BENCHMARKS, ARCHITECTURE, README, INSTALL_WINDOWS, DEMO,
+  PROJECT_PLAN (8c.1), CLAUDE.md, LEARNING_NOTES, INTERVIEW_PREPARATION (Q42–Q46).
+
+### Phase 9d (committed `fbffd4b`, 2026-12-23)
 - README rewritten for reviewers: screenshots, capability table with Implemented/Simulated/Planned labels and measured
   numbers linked to their sources, corrected technology stack (PySpark and scikit-learn were listed but never used;
   search is trigram-indexed, not full-text), updated architecture diagram, layout and documentation index.
@@ -448,6 +471,9 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - Docker: plain HTTP on 127.0.0.1 only (no TLS/reverse proxy); images are built locally, not published; the Docker
   stack and `npm run dev` share the same database and mock UC by default; `docker compose build` from Git Bash with a
   `/c/...` path fails (bake entitlement check) — use PowerShell.
+- Local LLM (8c): validation checks form and names, not meaning — 13 of 34 accepted answers were confident but
+  unsupported on manual review; 10–25 s per summary on this CPU; outputs are close to but not exactly repeatable
+  (35/42 identical across runs); one generation at a time (others get BUSY); English only; needs Ollama and ~3 GB RAM.
 - Popular counts only `VIEW_TABLE` events; column views count towards "recently viewed" but not popularity.
 - Reproducibility is guaranteed for the pinned library versions; upgrading Faker/NumPy may change outputs
   (the freshness test will detect this).
@@ -456,6 +482,6 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 1. Create the GitHub repository and approve the push; get the first CI run green (fix Linux-specific issues if any)
    and switch the README badge to the live workflow status.
-2. Phase 8c (optional) — a local LLM (Ollama) that writes answers only from the cited chunks, with the same
-   evaluation and leak checks; cross-language handling (after approval).
+2. Optional LLM follow-ups: gate generation on retrieval confidence (threshold on dev), sentence-level entailment
+   check; cross-language support needs a translated evaluation set first.
 3. Optional, any time: re-run the benchmark on an idle machine; run capability checks C1–C10.

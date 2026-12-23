@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "bench": "tsx scripts/bench.ts",
-    "rag:eval": "tsx scripts/rag-eval.ts"
+    "rag:eval": "tsx scripts/rag-eval.ts",
+    "llm:eval": "tsx scripts/llm-eval.ts"
   },
   "dependencies": {
     "@huggingface/tokenizers": "0.3.0",

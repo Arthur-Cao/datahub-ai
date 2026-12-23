@@ -80,6 +80,14 @@ services:
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}   # true only behind HTTPS
       ALLOWED_ORIGINS: http://127.0.0.1:${APP_PORT:-8080},http://localhost:${APP_PORT:-8080}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-mock}
+      # Optional local LLM (ADR-038). Inside the container 127.0.0.1 is the container itself, so Ollama on the host is
+      # reached through Docker's host alias; the API accepts only local addresses for it.
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TIMEOUT_MS: ${LLM_TIMEOUT_MS:-60000}
+      OLLAMA_URL: ${DOCKER_OLLAMA_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"              # Linux; Docker Desktop defines it already
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:3000"
     volumes:

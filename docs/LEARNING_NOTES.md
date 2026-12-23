@@ -542,3 +542,30 @@ the Mermaid parser (a `;` inside a sequence-diagram message ends the statement �
 ### Reproducible screenshots
 The README images are produced by a Playwright script against the E2E stack (synthetic data), so they can be
 regenerated after a UI change instead of being edited by hand.
+
+## Phase 8c
+
+### Retrieval decides what the model may know
+The LLM is called after the permission-filtered retrieval, with only the chunks that query returned for this viewer.
+Like a view with row-level security in front of a table: the consumer cannot leak what it never received. That is why
+the leak count stays 0 without trusting the model.
+
+### Prompt = untrusted data inside a template
+Metadata definitions are user input. They are delimited, stripped of characters that could close the delimiter, and the
+model is told they are not instructions — but the real guarantee is that the model has no tools and its output is
+checked in code. Think of it as parameterised SQL: never let data become an instruction.
+
+### Validate outputs like a data-quality rule
+`validateOutput` is a set of expectations on each generated row: not null, citations reference existing keys, every
+name exists in the cited source (a foreign-key check). Rows that fail are not "fixed"; the request falls back to the
+trusted path, as a pipeline sends bad records to quarantine.
+
+### A pass rate is not a quality metric
+88 % passed validation; reading them showed 13 of 37 confident but wrong answers (and 3 empty ones, which a new
+rule now rejects). Validation measures form; correctness
+needs a human review or an entailment check. Always read a sample of outputs before believing an aggregate.
+
+### CPU inference numbers
+Ollama reports prompt and output token counts and durations. On this 2-core CPU: ~35–45 prompt tokens/s, ~5 output
+tokens/s; a 300-token prompt plus a 30-token answer is 10–25 s, plus a one-off model load (7–30 s). Small models (1.5B)
+are often the only practical option without a GPU; temperature 0 and a fixed seed make runs repeatable.

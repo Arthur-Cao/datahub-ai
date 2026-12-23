@@ -111,6 +111,10 @@ explain it in technical interviews.
 - PostgreSQL + pgvector run in Docker locally (`docker compose up`). Phase 9a (ADR-035): `--profile app` adds `init`
   (idempotent `docker/init.sh`; sample data only into an empty database) and `app` (API serving the built UI, 127.0.0.1:8080);
   images run as non-root, get secrets only from the environment, and the app container gets only the `datahub_api` login.
+- Local LLM (ADR-038): optional (`LLM_PROVIDER=ollama`), on request only (`POST /api/assistant/summarize`), Ollama on this
+  machine only (`OLLAMA_URL` must be local; no API keys). The model sees only the viewer's cited chunks, as delimited data;
+  `validateOutput` must pass or the extractive answer is kept (fail closed). Never store the question or generated text.
+  Evaluate with `npm run llm:eval -w api`; change the prompt on dev questions only; leaks must stay 0.
 - Embedding model and LLM provider are configurable; `mock` providers are the development default
   (`EMBEDDING_PROVIDER=local` = all-MiniLM-L6-v2 via ONNX, Phase 8b).
 - See `docs/ARCHITECTURE.md` and `docs/DECISIONS.md`.
@@ -161,6 +165,7 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai rag model download|verify             # local model files (~90 MB, pinned, verified)
 .\.venv\Scripts\python -m datahub_ai rag index [--json]                     # incremental assistant index (EMBEDDING_PROVIDER)
 npm run rag:eval -w api [-- --tune|--json]     # assistant evaluation on dataset F (tune on dev only)
+npm run llm:eval -w api [-- --model M --split dev --limit N --show --json]   # local LLM (needs Ollama)
 
 # Node.js workspaces at the repo root: api/ (http://127.0.0.1:3000) and web/ (http://127.0.0.1:5173)
 npm install

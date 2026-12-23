@@ -31,9 +31,10 @@ Labels: **[Implemented]** working and tested · **[Simulated]** works against a 
 | Sign-in, roles, approval workflow, audit | **[Implemented]** | Server-side sessions, scrypt, separation of duties (no self-approval, also a DB CHECK), optimistic concurrency (two simultaneous approvals → one 200, one 409), append-only audit |
 | Behaviour tracking | **[Implemented]** | Identity from the session only, minimal data, retention purge, popular = ≥ 2 distinct viewers |
 | Recommendations | **[Implemented]** | Rules + item-item CF hybrid with cold start; time-split evaluation: precision@3 0.431 vs 0.354 popular / 0.285 random; semantic stage evaluated, not served |
-| RAG metadata assistant | **[Implemented]** retrieval; **[Simulated]** answerer | Permission filter inside the pgvector query (0 leaks on 60 questions, asserted by tests); citations; optional local MiniLM embeddings via ONNX; no LLM writes answers |
+| RAG metadata assistant | **[Implemented]** retrieval; **[Simulated]** answerer | Permission filter inside the pgvector query (0 leaks on 60 questions, asserted by tests); citations; optional local MiniLM embeddings via ONNX; extractive answers by default |
 | Packaging, E2E tests, CI | **[Implemented]**; CI **not yet run** | Docker Compose (non-root images, loopback only), 10 Playwright journeys, GitHub Actions workflow ready (needs a repository) |
-| Real Databricks provider, Excel upload in the UI, local LLM | **[Planned]** | The `MetadataProvider` interface is ready for a Databricks implementation |
+| Optional local LLM summary (Ollama, qwen2.5 1.5B) | **[Implemented, opt-in]** | On request only; output validated (citations, names from cited sources), fails closed to the extractive answer; 0 leaks, but 13 of 34 accepted answers were unsupported on manual review ([ADR-038](docs/DECISIONS.md)) |
+| Real Databricks provider, Excel upload in the UI | **[Planned]** | The `MetadataProvider` interface is ready for a Databricks implementation |
 
 Measured numbers and their conditions: [BENCHMARKS.md](docs/BENCHMARKS.md), [EVALUATION.md](docs/EVALUATION.md).
 Status per phase: [PROGRESS.md](docs/PROGRESS.md). Every design decision with its alternatives: [DECISIONS.md](docs/DECISIONS.md).

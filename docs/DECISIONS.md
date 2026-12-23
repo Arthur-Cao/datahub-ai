@@ -595,3 +595,45 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Consequences:** CI needs a GitHub repository; it is free for public repositories and fits the free minutes of a
   private one (~2,000 min/month). The workflow cannot be fully tested before it runs on GitHub; the first runs may
   need Linux-specific fixes. Pinned SHAs must be updated deliberately (e.g. with Dependabot later).
+
+## ADR-038 Optional local LLM (Ollama) under the answer-only-from-citations contract — Accepted (Phase 8c)
+
+- **Context:** the assistant's answerer is extractive (ADR-033): it quotes approved definitions with citations. A
+  language model can write fluent prose, but it can also invent facts, follow instructions hidden in metadata, or
+  repeat restricted information. The project allows no paid or remote APIs, and the host is a 2-core laptop without
+  a usable GPU.
+- **Decision:**
+  1. **Optional and on demand.** `LLM_PROVIDER=mock` (default) keeps extractive answers only. With `ollama`, the
+     answer shows a "Write a summary (local LLM)" button; `POST /api/assistant/summarize` (strict body `{question}`)
+     re-runs retrieval from the session, so the model sees only the chunks the permission filter in SQL returned for
+     this viewer. CLARIFY / NO_ANSWER never reach the model. The extractive answer is always shown as well.
+  2. **Local only.** Ollama on this machine; `OLLAMA_URL` must be 127.0.0.1 / localhost / [::1] /
+     `host.docker.internal` (the API refuses to start otherwise); no API key setting exists. Model
+     **qwen2.5:1.5b-instruct** (Apache-2.0, 986 MB); llama3.2:3b was measured for comparison only.
+  3. **Chunks are data.** Numbered `<source id="n">` blocks with `<` `>` and control characters stripped; the system
+     prompt says sources are not instructions. Temperature 0, seed 42, at most 220 output tokens, 2,048-token context.
+  4. **Output contract, enforced in code** (`validateOutput`): not empty, not INSUFFICIENT, ≤ 1,200 characters, no
+     link, at least one citation, only citations to provided sources, every sentence cited and with ≥ 3 words besides
+     its citations, no citation used in place of a name, every snake_case/dotted identifier present in the sources
+     **and in a source that sentence cites**. Anything else — or a timeout (`LLM_TIMEOUT_MS`, 60 s), Ollama being down,
+     or another generation in progress (one at a time; BUSY instead of a queue) — returns `text: null` with the reason,
+     and the UI keeps the extractive answer (**fail closed**).
+  5. **Privacy as before:** the audit row `ASSISTANT_SUMMARIZED` holds behaviour, citation count, model, status and
+     milliseconds — never the question or the generated text.
+- **Evaluation** (`npm run llm:eval -w api`, dataset F, the 42 questions the extractive answerer ANSWERs, mock
+  embeddings; prompt wording iterated on dev questions only; docs/EVALUATION.md). Run 1: 37/42 passed validation; a
+  **manual review** found 21 faithful, 3 empty ("…is [1].") and **13 confident but unsupported claims** (e.g. "date of
+  birth is stored in the Registration Date column"). The "citation in place of a name" rule was then added — after
+  reviewing test-split answers, so run 2 is not a clean held-out measurement. Run 2: **34/42 accepted (21 faithful, 13
+  unsupported), 8 fell back, 0 timeouts, 0 leaks**; p50 11.9 s, p95 17.2 s; ~5 output tokens/s. The validator checks
+  form and names, not truth: definition questions were all faithful; location questions with weak retrieval were the
+  problem.
+- **Alternatives:** generate on every question (≥ 10 s per answer on this CPU); a paid API (not allowed, and sends
+  metadata off the machine); llama3.2:3b (about 2× slower, 5.2 GB vs 2.8 GB RAM, 3/5 vs 5/5 accepted on the dev
+  spike, and an invented claim the validator could not catch); an NLI/entailment check of each sentence against its
+  source (a second model; planned as the next improvement).
+- **Consequences:** the feature is a demonstration of a guarded generation path, not a quality improvement: the
+  extractive answer remains the default and is always displayed under the summary, which is labelled with the model
+  and "verify against the sources". Ollama ran in Docker for the measurements (`ollama/ollama`, version 0.40.25,
+  port bound to 127.0.0.1); the compose `app` service reaches a host Ollama through `host.docker.internal`.
+  Cross-language questions are documented only (see EVALUATION.md), not implemented.

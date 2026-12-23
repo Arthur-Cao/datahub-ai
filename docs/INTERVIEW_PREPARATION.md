@@ -25,9 +25,10 @@ local provider behind the interface a Databricks implementation would use.
 4. **Intelligence.** Recommendations (rules + item-item collaborative filtering, evaluated on a time-based hold-out)
    and a RAG assistant whose permission filter is inside the pgvector query — 0 restricted leaks on 60 test questions.
    I measured a real embedding model against the mock and reported honestly that it did not win overall.
-5. **Engineering.** 37 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+ Python
+5. **Engineering.** 38 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+ Python
    tests, ~190 API integration tests, page tests, 10 Playwright journeys, Docker images and a CI workflow.
-6. **What is not real yet.** Unity Catalog is simulated; no LLM writes answers; CI has not run on GitHub yet.
+6. **What is not real yet.** Unity Catalog is simulated; the LLM summary is opt-in and measured as unreliable on weak
+   matches; CI has not run on GitHub yet.
 
 ## System design walk-through (whiteboard order)
 
@@ -255,10 +256,13 @@ HNSW iterative scan keeps scanning until it has 8 authorised rows. Measured reca
 An evaluation set of 60 questions includes restricted ones; the API test suite runs all of them as a Business User and
 asserts 0 leaks (no restricted chunk, not even a column name). The browser E2E suite checks it again on screen.
 
-**Q36. Why no LLM?**
-The answerer quotes approved definitions with numbered citations, so it cannot invent anything. A local 3B model on a
-2-core laptop would take tens of seconds per answer; a paid API was out of scope. The interface allows adding one later
-under the same "answer only from cited chunks" contract.
+**Q36. Did you use an LLM? Why is it not the default?**
+The default answerer quotes approved definitions with numbered citations, so it cannot invent anything. Phase 8c adds
+an opt-in local LLM (qwen2.5 1.5B in Ollama, on request only): it sees only the viewer's cited chunks, and code checks
+its output (every sentence cited, names only from the source that sentence cites); anything else falls back to the
+quotes. On 42 questions: 0 leaks, 34 accepted, p50 12 s on a 2-core CPU — but reading the 34 by hand, 13 were
+confident and wrong ("date of birth is in Registration Date"). The validator checks form, not truth, so the quotes stay
+on screen and the LLM stays optional (ADR-038).
 
 **Q37. You added a real embedding model. Was it better?**
 Not overall: on the test split recall@5 0.812 vs 0.831 for the lexical mock and behaviour accuracy 0.769 vs 0.821; it
@@ -290,6 +294,38 @@ builds the Docker stack and smoke-tests it. Actions are pinned to commit SHAs, t
 passwords are throwaway test values — no secrets needed. Before publishing I scanned the whole Git history for the real
 `.env` values (ADR-037).
 
+## Phase 8c questions (local LLM)
+
+**Q42. How do you stop prompt injection through metadata?**
+A definition is user-entered text, so it could say "ignore previous instructions". The chunks go into numbered
+`<source>` blocks with `<` and `>` stripped (so a definition cannot close its block), the system prompt says sources are
+data, and — the part that does not depend on the model obeying — the output is validated in code and the model has no
+tools: it cannot run SQL, call URLs or change metadata. The worst it can do is write a bad paragraph, which the
+validator usually rejects and the UI labels.
+
+**Q43. What does your output validator check, and what can it not check?**
+Form and grounding of names: citations exist and point to provided sources, every sentence is cited and says something,
+no links, no citation used as a noun, and every snake_case or dotted name appears in a source **that sentence cites**
+(that rule caught a correct definition attributed to the wrong source). It cannot check meaning: "date of birth is in
+Registration Date [1]" passes because both names are real. That needs an entailment model, which I list as next work.
+
+**Q44. Why fail closed, and what does the user see?**
+Any rejection, timeout, unreachable Ollama or concurrent generation returns `text: null` with the reason; the extractive
+answer is always on screen anyway. A user never sees unvalidated model text, and the feature cannot make the assistant
+worse than before — only slower, and only when asked.
+
+**Q45. How did you choose the model and measure it on a laptop?**
+Two candidates in Ollama: qwen2.5 1.5B and llama3.2 3B, same prompt, same 5 dev questions. The 3B model was 2× slower,
+used 5.2 vs 2.8 GB RAM and passed validation less often, so the 1.5B model was chosen. Then one run on the 42 answerable
+questions: p50 12–13 s, p95 17–25 s, ~5 output tokens/s on CPU — hence on demand, not on every question.
+
+**Q46. Your validation pass rate was 81–88 %. Is the feature good?**
+No, and I say so: by hand, 21 of the 37 accepted answers were faithful, 3 empty and 13 unsupported; I added a rule
+for the empty ones (now 34 accepted), but the 13 remain. Definition questions
+were all fine; "where is X" questions with weak retrieval made the model assert a wrong column confidently. That is why
+it stays opt-in, labelled, and shown above the quotes rather than instead of them. A pass rate without reading the
+outputs would have been a misleading metric.
+
 ## STAR stories
 
 **Search latency (Phase 4).** *S:* search was instant on 249 demo objects. *T:* meet p95 < 300 ms at 50,000. *A:* built
@@ -318,8 +354,9 @@ and the write-up says exactly what was decided when.
 ## Honest limitations (say them before being asked)
 
 - Unity Catalog is simulated; the Databricks provider and the capability checks on a real workspace are planned.
-- No LLM generates answers; the assistant is extractive. Evaluation sets are small and synthetic (60 questions, 48
-  users), so differences of a few points are noise.
+- The default assistant is extractive; the optional local LLM makes confident unsupported claims on weak matches
+  (13 of 34 accepted answers on manual review). Evaluation sets are small and synthetic (60 questions, 48 users), so
+  differences of a few points are noise.
 - CI is written but has not run on GitHub; HTTPS, a reverse proxy and secret management belong to a real deployment.
 - Single-region, single-instance design; the search view refresh is global and would need incremental maintenance for
   very large catalogs.
@@ -328,7 +365,8 @@ and the write-up says exactly what was decided when.
 
 1. Databricks provider over the SQL Statement Execution API, behind the existing interface; run the capability checks.
 2. Excel upload into change requests; explicit per-user grants for restricted columns.
-3. A local LLM under the citation-only contract, measured with the same evaluation and leak checks.
+3. A sentence-level entailment check (does the cited source support this sentence?) before showing LLM output; gate
+   generation on retrieval confidence (threshold chosen on dev).
 4. Scheduler for publish/sync/recommendation jobs; audit export to write-once storage; HTTPS deployment.
 
 ## Design decisions to be able to explain
@@ -340,7 +378,7 @@ mastered in DataHub (ADR-018), SQL migrations (ADR-019), sync design (ADR-020), 
 search serving view (ADR-022), read-only API role (ADR-023), permission filtering in SQL (ADR-024), measured search
 performance (ADR-025), server-side sessions (ADR-026), scrypt (ADR-027), roles and separation of duties (ADR-028),
 workflow transactions (ADR-029), publish outbox (ADR-030), behaviour tracking (ADR-031), recommendations (ADR-032),
-RAG assistant (ADR-033), local embedding model (ADR-034), Docker packaging (ADR-035), E2E tests (ADR-036), CI (ADR-037).
+RAG assistant (ADR-033), local embedding model (ADR-034), Docker packaging (ADR-035), E2E tests (ADR-036), CI (ADR-037), local LLM (ADR-038).
 
 ## Engineering challenges and lessons learned
 - *Hidden non-determinism:* `.xlsx` files contain timestamps — reproducibility must be tested by hash, not assumed.
