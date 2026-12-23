@@ -4,13 +4,42 @@ Answers describe what is **actually implemented**; planned features are labelled
 
 ## Project introduction (30 seconds)
 
-DataHub AI is a personal portfolio project: a metadata management and data governance platform inspired by
-Microsoft Purview. Business definitions are mastered in DataHub and published to Databricks Unity Catalog as
-comments; Unity Catalog stays authoritative for the table structure, which is synced into PostgreSQL and reconciled
-against the governed definitions to detect drift. A read-only Node.js API and a React UI serve catalog search.
-It will add an approval workflow, personalised dataset recommendations and a RAG-based metadata assistant. All data
-is synthetic. *(Status: Phases 0–3 complete; Phase 4 in review — read-only search API (p95 54 ms at 50,000 objects)
-and catalog UI. Unity Catalog is still simulated by a local file-based provider; no real Databricks integration yet.)*
+DataHub AI is a personal portfolio project: a metadata catalog and data-governance platform inspired by Microsoft
+Purview. Business definitions are mastered in DataHub, changed only through an approval workflow, and published to
+Unity Catalog as comments by a job queue; Unity Catalog stays authoritative for structure, which is synced into
+PostgreSQL and reconciled to detect drift. On top sit catalog search, behaviour-based dataset recommendations and a
+RAG assistant that answers only from metadata the user may see. It runs in Docker Compose with Python batch jobs, a
+Node.js API and a React UI, tested from unit to browser level. All data is synthetic, and Unity Catalog is simulated by a
+local provider behind the interface a Databricks implementation would use.
+
+## Project introduction (2 minutes)
+
+1. **Problem.** Business definitions live in spreadsheets and drift away from what is in the warehouse; nobody knows
+   which definition is approved, who changed it, or whether the catalog shows it.
+2. **Core idea.** DataHub is the master for definitions; Unity Catalog is the master for structure. A sync pipeline
+   copies the structure (watermark + hashes, soft delete, mass-deletion guard) and reconciliation views classify every
+   object: in sync, pending publish, not published, drifted, undocumented, orphaned.
+3. **Governance.** Changes are change requests: a Data Governance Officer other than the requester approves; the
+   approval writes the definition and a publish job in one transaction (outbox); a batch worker publishes with
+   `SKIP LOCKED` and retries. Every step is audited in an append-only log.
+4. **Intelligence.** Recommendations (rules + item-item collaborative filtering, evaluated on a time-based hold-out)
+   and a RAG assistant whose permission filter is inside the pgvector query — 0 restricted leaks on 60 test questions.
+   I measured a real embedding model against the mock and reported honestly that it did not win overall.
+5. **Engineering.** 37 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+ Python
+   tests, ~190 API integration tests, page tests, 10 Playwright journeys, Docker images and a CI workflow.
+6. **What is not real yet.** Unity Catalog is simulated; no LLM writes answers; CI has not run on GitHub yet.
+
+## System design walk-through (whiteboard order)
+
+1. Two sources of truth: UC (structure) and DataHub (definitions) → reconciliation as the bridge.
+2. Write path: UI → API (session identity, role check) → change request → approval transaction → outbox → worker →
+   UC comment (escaped literal) → incremental sync → reconciliation shows IN_SYNC.
+3. Read path: materialized search view with trigram indexes; permission filter in SQL; least-privilege DB role.
+4. Batch vs online split (ADR-003): Python jobs compute (sync, recommendations, embeddings) and write tables; the API
+   only reads precomputed results — like Databricks jobs writing tables that BI tools read.
+5. AI: chunks per table/column, embeddings in pgvector (HNSW), permission filter before top-k, extractive answers
+   with citations; evaluation with a dev/test split.
+6. Operations: Docker Compose, idempotent init, tests at four levels, CI.
 
 ## Phase 0 questions
 
@@ -169,6 +198,139 @@ works; queries are cached by their parameters and the previous page stays visibl
 proxies `/api`, so there is no CORS. Tests render whole pages with a mocked API and interact like a user (type, select,
 click), checking the URL, the request parameters and what is shown — including restricted notes and error states.
 
+## Phase 5 questions (sign-in, workflow, publishing)
+
+**Q26. How do sessions work, and why not JWT?**
+Server-side sessions in PostgreSQL with an HttpOnly, SameSite cookie; only the SHA-256 of the token is stored, so a
+database leak does not hand out valid sessions. Logout and "revoke all sessions" are a row update. A JWT would need a
+deny-list for logout anyway — server state again — and is harder to revoke (ADR-026). Passwords use scrypt; five failed
+logins lock an account for 15 minutes.
+
+**Q27. Two officers approve the same request at the same moment. What happens?**
+Each approval runs in one transaction: `SELECT … FOR UPDATE` on the request, a check of the client's `version`, and a
+`base_version` check that the definition has not changed since the request was created. The second transaction waits
+for the lock, then sees the state is no longer PENDING_APPROVAL and returns 409. Tested with two simultaneous requests:
+exactly one 200 and one 409, definition version +1 once (ADR-029).
+
+**Q28. How do you prevent self-approval?**
+In the API (role permission map with separation of duties, ADR-028) and in the database: a CHECK constraint
+`reviewer_id <> requester_id`. If a future endpoint forgets the rule, the database still refuses.
+
+**Q29. Why a transactional outbox for publishing to Unity Catalog?**
+Writing to PostgreSQL and calling UC in one request can leave them inconsistent (UC call fails after commit, or
+succeeds before a rollback). The approval inserts a publish job in the same transaction as the definition; a separate
+worker claims jobs with `FOR UPDATE SKIP LOCKED`, publishes, retries with backoff and marks FAILED after 5 attempts. No
+lock is held while calling UC (ADR-030).
+
+**Q30. How is the audit trail protected?**
+Every action writes an audit row with the actor from the session; triggers block UPDATE and DELETE on the audit and
+history tables, and the API role has no DELETE grant. A database superuser could still disable triggers — a real
+deployment would ship audit events to write-once storage.
+
+## Phase 6–7 questions (behaviour, recommendations)
+
+**Q31. What did you do about privacy in behaviour tracking?**
+Identity only from the session (a `userId` in the body is a 400), minimal fields (event type, object or a normalised
+keyword, time), no event stored when someone views a restricted column they may not read, duplicates within 30 s
+dropped, a retention purge job, and "popular" shows only tables with ≥ 2 distinct viewers (ADR-031).
+
+**Q32. How did you evaluate recommendations without leaking the future?**
+A time-based split: train on events before a cut, test on the last 30 days, excluding tables the user touched in the 14
+days before the cut (they would be "recommended" trivially). HYBRID reached precision@3 0.431 against 0.354 for
+popular and 0.285 for random. RULE alone scored higher (0.472) — because the synthetic generator itself encodes
+department affinity, which I state openly rather than tuning towards it.
+
+**Q33. What is item-item collaborative filtering, in one sentence?**
+Two tables are similar if the same users use both (cosine similarity of their user-weight columns); a user gets tables
+similar to the ones they used, weighted by recency — "people who used this also used that".
+
+## Phase 8 questions (RAG assistant, embeddings)
+
+**Q34. Why must the permission filter be inside the vector query?**
+If you take the top 8 chunks and then drop restricted ones, a Business User may get fewer or no results, and the
+ranking itself leaks information. The `WHERE NOT restricted OR canSeeRestricted` clause is part of the pgvector query;
+HNSW iterative scan keeps scanning until it has 8 authorised rows. Measured recall@8 against exact search: 0.998.
+
+**Q35. How do you know the assistant does not leak restricted metadata?**
+An evaluation set of 60 questions includes restricted ones; the API test suite runs all of them as a Business User and
+asserts 0 leaks (no restricted chunk, not even a column name). The browser E2E suite checks it again on screen.
+
+**Q36. Why no LLM?**
+The answerer quotes approved definitions with numbered citations, so it cannot invent anything. A local 3B model on a
+2-core laptop would take tens of seconds per answer; a paid API was out of scope. The interface allows adding one later
+under the same "answer only from cited chunks" contract.
+
+**Q37. You added a real embedding model. Was it better?**
+Not overall: on the test split recall@5 0.812 vs 0.831 for the lexical mock and behaviour accuracy 0.769 vs 0.821; it
+was better on paraphrases and out-of-scope questions and worse on ambiguous ones. Parameters were tuned on the dev split
+only. I kept the mock as default and documented the result — the evaluation set has many exact field names, which
+favour lexical matching.
+
+**Q38. How do you keep Python and Node.js embeddings consistent?**
+Both run the same ONNX model with the same tokenizer and pooling; a fixture generated in Python is compared in the
+TypeScript tests with a tolerance (measured max difference 7e-8). Each chunk stores its model name; the API returns 503
+if the index was built with a different model, so vector spaces never mix.
+
+## Phase 9 questions (packaging, testing, CI)
+
+**Q39. How did you containerise it?**
+Two images matching the architecture: the Node app (compiled API serving the built UI on one origin, multi-stage,
+non-root) and the Python jobs. An idempotent init service migrates and loads sample data only into an empty database.
+Each service gets only the variables it needs — the app never sees the database owner's password (ADR-035).
+
+**Q40. What do your end-to-end tests cover and how do you avoid flakiness?**
+10 Playwright journeys in Chromium against the production build with their own database: sign-in, browsing, restricted
+data, the two-user approval, the assistant. No retries; locators by role and label; one failure turned out to be the
+documented background refresh after an approval, so the test reloads until the change appears instead of sleeping. I
+also broke the masking rule on purpose to prove the test fails (ADR-036).
+
+**Q41. What does your CI do, and what did you do about supply-chain risk?**
+One job runs every suite sequentially against a PostgreSQL service container (the suites share databases); a second
+builds the Docker stack and smoke-tests it. Actions are pinned to commit SHAs, the token is read-only, and the
+passwords are throwaway test values — no secrets needed. Before publishing I scanned the whole Git history for the real
+`.env` values (ADR-037).
+
+## STAR stories
+
+**Search latency (Phase 4).** *S:* search was instant on 249 demo objects. *T:* meet p95 < 300 ms at 50,000. *A:* built
+a 50k benchmark database and an HTTP benchmark; first result p95 823 ms; `EXPLAIN ANALYZE` showed a count spilling to
+disk, a 15 MB sort and a doubled `ILIKE` recheck; fixed each with a migration. *R:* p95 54 ms, documented in ADR-025.
+
+**Concurrent approvals (Phase 5b).** *S:* two officers can open the same request. *T:* guarantee exactly one approval.
+*A:* row lock + version check + staleness check in one transaction; a test fires two approvals at once. *R:* always one
+200 and one 409; the definition version increases once.
+
+**The 11 ms model that cost 300 ms (Phase 8b).** *S:* with the local model, assistant p50 was ~400 ms although one
+embedding took ~11 ms. *T:* find where the time went. *A:* an A/B in one process: embed, then the same pgvector query,
+with ONNX Runtime's default thread pool vs one thread. The idle pool threads kept spinning and took the CPU PostgreSQL
+needed on 2 cores. *R:* one thread in the API: assistant p95 from 0.8–1.5 s to 227–265 ms (BENCHMARKS.md).
+
+**A benchmark that lied (Phase 8a).** *S:* exact vector search looked as fast as HNSW (7 ms). *T:* get a trustworthy
+comparison. *A:* noticed psycopg had auto-prepared the statement after five runs and reused the HNSW plan for both;
+re-measured without prepared statements and confirmed with `EXPLAIN ANALYZE`. *R:* HNSW ~86 ms vs exact ~900 ms at 50k
+chunks, recall 0.998 — and a lesson to check what a benchmark actually executes.
+
+**Reporting a negative result (Phase 8b).** *S:* a semantic recommendation stage won on the validation window by
++0.014 (about 2 hits). *T:* decide whether to serve it. *A:* it lost on the hold-out (0.396 vs 0.431); I kept HYBRID and
+added a minimum-gain rule, disclosing that the rule came after seeing the hold-out. *R:* no complexity added for noise,
+and the write-up says exactly what was decided when.
+
+## Honest limitations (say them before being asked)
+
+- Unity Catalog is simulated; the Databricks provider and the capability checks on a real workspace are planned.
+- No LLM generates answers; the assistant is extractive. Evaluation sets are small and synthetic (60 questions, 48
+  users), so differences of a few points are noise.
+- CI is written but has not run on GitHub; HTTPS, a reverse proxy and secret management belong to a real deployment.
+- Single-region, single-instance design; the search view refresh is global and would need incremental maintenance for
+  very large catalogs.
+
+## What I would do next
+
+1. Databricks provider over the SQL Statement Execution API, behind the existing interface; run the capability checks.
+2. Excel upload into change requests; explicit per-user grants for restricted columns.
+3. A local LLM under the citation-only contract, measured with the same evaluation and leak checks.
+4. Scheduler for publish/sync/recommendation jobs; audit export to write-once storage; HTTPS deployment.
+
 ## Design decisions to be able to explain
 See [DECISIONS.md](DECISIONS.md): single spec (ADR-001), determinism (ADR-002), one API + batch jobs (ADR-003),
 PostgreSQL in Docker (ADR-004), provider abstraction (ADR-005), mock LLM (ADR-006), Databricks escaping (ADR-011),
@@ -176,7 +338,9 @@ mock UC snapshot (ADR-012), sqlglot syntax checks (ADR-013), openpyxl reader (AD
 (ADR-015), column comment syntax (ADR-016), CLI as integration boundary with UTF-8 output (ADR-017), definitions
 mastered in DataHub (ADR-018), SQL migrations (ADR-019), sync design (ADR-020), local PostgreSQL setup (ADR-021),
 search serving view (ADR-022), read-only API role (ADR-023), permission filtering in SQL (ADR-024), measured search
-performance (ADR-025).
+performance (ADR-025), server-side sessions (ADR-026), scrypt (ADR-027), roles and separation of duties (ADR-028),
+workflow transactions (ADR-029), publish outbox (ADR-030), behaviour tracking (ADR-031), recommendations (ADR-032),
+RAG assistant (ADR-033), local embedding model (ADR-034), Docker packaging (ADR-035), E2E tests (ADR-036), CI (ADR-037).
 
 ## Engineering challenges and lessons learned
 - *Hidden non-determinism:* `.xlsx` files contain timestamps — reproducibility must be tested by hash, not assumed.
@@ -188,3 +352,7 @@ performance (ADR-025).
   `127.0.0.1`; one config change brought the suite down to under a minute.
 - *Small test data hides performance problems:* search passed easily on 249 objects and failed at 50,000; a benchmark
   database plus `EXPLAIN ANALYZE` turned a vague "it's slow" into three concrete fixes.
+- *Check what the benchmark executes:* prepared statements made exact and HNSW search look equally fast (Phase 8a).
+- *Threads are a shared resource:* an idle ONNX thread pool slowed the database on a 2-core machine (Phase 8b).
+- *Report negative results:* the real embedding model and the semantic recommender did not win; both are documented.
+- *Flaky tests have causes:* a jest-dom set-up race and a background view refresh — fixed at the root, no retries.

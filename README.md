@@ -10,53 +10,50 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 > **Disclaimer:** all data, users, business definitions and scenarios are fictional and synthetically
 > generated. This project uses no confidential or proprietary information.
 
-## Project status
+![CI](https://img.shields.io/badge/CI-workflow%20ready%2C%20not%20yet%20run-lightgrey)
 
-| Phase | Scope | Status |
+| | |
+|---|---|
+| ![Catalog search](docs/images/catalog.png) | ![Restricted columns for a Business User](docs/images/table-restricted.png) |
+| Catalog search with filters, sensitivity and sync status | A Business User sees that restricted columns exist, never their definitions |
+| ![Change request review](docs/images/approval.png) | ![Metadata assistant](docs/images/assistant.png) |
+| A Data Governance Officer reviews a proposed definition (field diff, history) | The assistant answers only from authorised metadata, with sources |
+
+## What it does
+
+Labels: **[Implemented]** working and tested · **[Simulated]** works against a local mock · **[Planned]** not built.
+
+| Capability | Status | Highlights |
 |---|---|---|
-| 0 | Planning, documentation, synthetic data | Complete |
-| 1 | Unity Catalog setup (Databricks SQL, mock provider) | Complete — mock provider is Simulated; Databricks checks pending |
-| 2 | Data dictionary ingestion, validation, publishing | Complete — publishing runs on the Simulated provider only |
-| 3 | PostgreSQL, governed definitions, metadata sync and reconciliation | Complete — sync source is the Simulated provider |
-| 4 | React frontend + Node.js REST API, metadata browsing | Complete — search API (p95 < 100 ms at 50k objects) and catalog UI |
-| 5 | Authentication, approval workflow, audit | Complete — sign-in, roles and audit log (5a), change requests and approval (5b), publishing approved definitions through a job queue to the Simulated provider (5c) |
-| 6 | User behaviour tracking | Complete — tracking API, recently viewed, popular datasets, sample activity, retention purge |
-| 7 | Recommendation engine | Complete — rules + item-item CF hybrid, cold start, time-split evaluation ([EVALUATION.md](docs/EVALUATION.md)); semantic stage planned (Phase 8b) |
-| 8 | Generative AI metadata assistant (RAG) | Complete — permission-filtered pgvector retrieval, citations, evaluation on 60 questions with 0 leaks (8a); optional local embedding model all-MiniLM-L6-v2 in Python and Node.js, semantic recommendation stage evaluated (8b). The default embedding and the answerer are Simulated mocks; a local LLM is optional future work |
-| 9 | Testing, CI/CD, packaging, portfolio material | In progress — Docker Compose packaging (9a) and Playwright browser E2E tests (9b) done; CI and portfolio docs planned (9c–9d) |
+| Metadata catalog (search, filters, table detail) | **[Implemented]** | Trigram-indexed search; p95 54–64 ms at 50,000 objects on a 2-core laptop (target < 300 ms) |
+| Governed definitions and Unity Catalog publishing | **[Implemented]** on a **[Simulated]** UC | Definitions mastered in PostgreSQL; `COMMENT ON` published by a job queue (outbox, `SKIP LOCKED`, retries, escaped literals) |
+| UC structure sync and reconciliation | **[Implemented]** on a **[Simulated]** UC | Watermark + hash change detection, soft delete, mass-deletion guard; IN_SYNC / PENDING_PUBLISH / DRIFTED / … |
+| Sign-in, roles, approval workflow, audit | **[Implemented]** | Server-side sessions, scrypt, separation of duties (no self-approval, also a DB CHECK), optimistic concurrency (two simultaneous approvals → one 200, one 409), append-only audit |
+| Behaviour tracking | **[Implemented]** | Identity from the session only, minimal data, retention purge, popular = ≥ 2 distinct viewers |
+| Recommendations | **[Implemented]** | Rules + item-item CF hybrid with cold start; time-split evaluation: precision@3 0.431 vs 0.354 popular / 0.285 random; semantic stage evaluated, not served |
+| RAG metadata assistant | **[Implemented]** retrieval; **[Simulated]** answerer | Permission filter inside the pgvector query (0 leaks on 60 questions, asserted by tests); citations; optional local MiniLM embeddings via ONNX; no LLM writes answers |
+| Packaging, E2E tests, CI | **[Implemented]**; CI **not yet run** | Docker Compose (non-root images, loopback only), 10 Playwright journeys, GitHub Actions workflow ready (needs a repository) |
+| Real Databricks provider, Excel upload in the UI, local LLM | **[Planned]** | The `MetadataProvider` interface is ready for a Databricks implementation |
 
-Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
-**Implemented** (working and tested), **Simulated** (works against a local mock, e.g. the mock Unity Catalog),
-**Planned** (not built yet).
-
-## Planned features
-
-- **Metadata catalog** — browse and search catalogs, schemas, tables and columns; filter by domain and sensitivity;
-  find objects with missing definitions.
-- **Data dictionary ingestion** — upload an Excel template; validate format, existence, duplicates and data types;
-  preview changes against current Unity Catalog comments.
-- **Approval workflow** — `DRAFT → PENDING_APPROVAL → APPROVED/REJECTED → PUBLISHED/PUBLISH_FAILED`,
-  with role-based access control, separation of duties, optimistic concurrency and an audit trail.
-- **Governed definitions, publishing and synchronisation** — business definitions are mastered in DataHub and
-  published to Unity Catalog with `COMMENT ON TABLE/COLUMN` by a retrying job queue (transactional outbox,
-  `SKIP LOCKED`); Unity Catalog structure is synced to PostgreSQL
-  (watermark + hash change detection, soft delete, mass-deletion guard) and reconciled with the definitions to show
-  what is in sync, pending publish, not yet published, drifted, undocumented or orphaned.
-- **Recommendations** — rule-based, collaborative filtering and semantic recommendations, evaluated with Precision@K / Recall@K.
-- **RAG metadata assistant** — permission-aware retrieval over pgvector with source citations.
+Measured numbers and their conditions: [BENCHMARKS.md](docs/BENCHMARKS.md), [EVALUATION.md](docs/EVALUATION.md).
+Status per phase: [PROGRESS.md](docs/PROGRESS.md). Every design decision with its alternatives: [DECISIONS.md](docs/DECISIONS.md).
 
 ## Technology stack
 
 | Layer | Technologies |
 |---|---|
-| Frontend | React, Vite, TypeScript, Tailwind CSS |
-| Backend | Node.js, Express, TypeScript, REST |
-| Database | PostgreSQL, pgvector, SQL migrations |
-| Data engineering | Python, PySpark, Pandas, Databricks Unity Catalog (Free Edition where supported) |
-| ML / AI | Pandas, NumPy, scikit-learn, embedding models, RAG, configurable LLM provider |
-| Quality & DevOps | pytest, API integration tests, Playwright, GitHub Actions, Docker Compose |
+| Frontend | React 19, React Router, TanStack Query, Vite, TypeScript, Tailwind CSS |
+| Backend | Node.js 24, Express 5, TypeScript, zod, helmet; REST |
+| Database | PostgreSQL 17, pgvector (HNSW), numbered SQL migrations |
+| Batch jobs | Python 3.14, pandas, NumPy, psycopg 3, openpyxl |
+| AI | Feature-hashing mock embeddings (default), all-MiniLM-L6-v2 on ONNX Runtime (Python and Node.js), extractive answerer |
+| Quality & delivery | pytest, Vitest, Testing Library, supertest, Playwright, Docker Compose, GitHub Actions |
+| Unity Catalog | Mock provider (local JSON); Databricks SQL scripts generated, real workspace integration planned |
 
 ## Getting started (Windows)
+
+Step-by-step guide with troubleshooting: [docs/INSTALL_WINDOWS.md](docs/INSTALL_WINDOWS.md). Five-minute demo script:
+[docs/DEMO.md](docs/DEMO.md).
 
 ### Quick start with Docker only
 
@@ -76,7 +73,7 @@ The first build takes several minutes (images: app ~450 MB, jobs ~650 MB). Every
 Prerequisites: Git, Python 3.12+ (developed on 3.14), PowerShell, Docker Desktop (for PostgreSQL), Node.js 24+.
 
 ```powershell
-git clone <repository-url> DataHubAI
+git clone <repository-url> DataHubAI      # once the repository is published
 cd DataHubAI
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements-dev.txt
@@ -132,7 +129,7 @@ Changes made in the UI are approved by a Data Governance Officer and then publis
 after approving). Publishing writes only to the local **simulated** Unity Catalog. `definitions import` is the
 bootstrap path and writes definitions without approval.
 
-## Repository layout (current)
+## Repository layout
 
 ```
 datahub_ai/metadata/      MetadataProvider interface, mock (Simulated) Unity Catalog, identifier/escaping, comment SQL
@@ -147,9 +144,13 @@ datahub_ai/activity/      Sample behaviour loader and retention purge
 datahub_ai/recommendations/  Rule + item-CF hybrid recommender, time-split evaluation, batch writer
 datahub_ai/rag/           Metadata chunks, mock (Simulated) or local ONNX embedding, incremental pgvector index
 datahub_ai/cli.py         python -m datahub_ai validate | publish | publish-approved | publish-jobs | db | definitions |
-                          sync | reconcile | users | change-requests | activity | recommendations
-api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs, activity, recommendations; tests, benchmark
-web/                      UI (React + Vite + Tailwind): catalog, sign-in, requests, publishing, tracking, recommendations; page tests
+                          sync | reconcile | users | change-requests | activity | recommendations | rag
+api/                      REST API (Express + TypeScript): catalog, auth, workflow, publish jobs, activity, recommendations,
+                          assistant; tests, benchmark, assistant evaluation
+web/                      UI (React + Vite + Tailwind): catalog, sign-in, requests, publishing, tracking, recommendations,
+                          assistant; page tests
+e2e/                      Playwright end-to-end tests (Chromium) and the README screenshot script
+.github/workflows/        CI: all test suites + Docker Compose smoke test
 db/migrations/            Numbered SQL migrations (PostgreSQL 17 + pgvector)
 docker-compose.yml        PostgreSQL (default) and, with --profile app, init + app containers (loopback only)
 docker/                   app.Dockerfile (API + built UI), jobs.Dockerfile (Python CLI), init.sh (idempotent set-up)
@@ -159,21 +160,24 @@ scripts/metadata/         Mock Unity Catalog initialisation
 databricks/sql/           Generated Databricks SQL (run manually in a workspace)
 sample_data/              Generated datasets: data dictionary, users, activity, approvals,
                           validation cases, RAG evaluation set
-tests/                    data/, databricks/, metadata/, ingestion/, publishing/, db/, sync/, CLI tests
-docs/                     Requirements, architecture, plan, progress, decisions, learning notes, interview prep
+tests/                    Python tests: data, databricks, metadata, ingestion, publishing, db, sync, recommendations, rag, CLI
+docs/                     Requirements, architecture, plan, progress, decisions, benchmarks, evaluation, install guide,
+                          demo script, learning notes, interview preparation
 ```
 
 ## Architecture overview
 
 ```mermaid
 flowchart LR
-  XLS[Excel data dictionary / UI] --> VAL[Python validation] --> WF[Approval workflow] --> DEF[(Governed definitions<br/>master)]
-  DEF --> PUB[Publish comments] --> UC[(Unity Catalog<br/>mock provider first)]
-  UC -->|structure| SYNC[Metadata sync] --> PG[(PostgreSQL + pgvector)]
+  XLS[Data dictionary .xlsx / UI] --> VAL[Python validation] --> WF[Approval workflow<br/>roles · audit]
+  WF -->|approved| DEF[(Governed definitions<br/>master)]
+  WF -->|outbox| PUB[Publish job queue] -->|COMMENT ON| UC[(Unity Catalog<br/>Simulated provider)]
+  UC -->|structure| SYNC[Sync + reconcile] --> PG[(PostgreSQL + pgvector)]
   DEF --- PG
-  PG <--> API[Node.js REST API] <--> FE[React frontend]
-  PG --> REC[Recommendation engine]
-  PG --> RAG[RAG assistant]
+  PG <--> API[Node.js REST API<br/>session · permission filter in SQL] <--> FE[React UI]
+  PG --> REC[Recommendation batch job] --> PG
+  PG --> IDX[RAG index batch job] --> PG
+  API --> RAG[Assistant<br/>authorised chunks only] --> PG
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
@@ -183,4 +187,5 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design.
 - [Requirements](docs/REQUIREMENTS.md) · [Architecture](docs/ARCHITECTURE.md) · [Project plan](docs/PROJECT_PLAN.md)
 - [Progress](docs/PROGRESS.md) · [Decisions](docs/DECISIONS.md) · [Synthetic data](docs/SYNTHETIC_DATA.md)
 - [Databricks capability report](docs/DATABRICKS_CAPABILITIES.md) · [Benchmarks](docs/BENCHMARKS.md) · [Recommendation evaluation](docs/EVALUATION.md)
+- [Install guide (Windows)](docs/INSTALL_WINDOWS.md) · [Demo script](docs/DEMO.md)
 - [Learning notes](docs/LEARNING_NOTES.md) · [Interview preparation](docs/INTERVIEW_PREPARATION.md)

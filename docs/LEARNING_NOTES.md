@@ -527,3 +527,18 @@ by whoever controls that repository. `permissions: contents: read` means a compr
 The CI passwords protect a database that lives for a few minutes inside a disposable runner, so they can sit in the
 workflow file. Real secrets would go into GitHub Secrets — and before publishing a repository, scan the whole Git
 history, not just the current files: deleting a file does not remove it from old commits.
+
+## Phase 9d
+
+### Documentation is part of the product
+A reviewer reads the README for a few minutes: what it does, what is real and what is simulated, the measured numbers
+with their conditions, and how to run it. Every claim should point to its evidence (BENCHMARKS.md, EVALUATION.md, a
+test) — and claims that are no longer true (e.g. a library listed in the stack but never used) must go.
+
+### Diagrams as code
+Mermaid diagrams live in Markdown, render on GitHub and change in the same commit as the code. They were checked with
+the Mermaid parser (a `;` inside a sequence-diagram message ends the statement — one diagram failed for that reason).
+
+### Reproducible screenshots
+The README images are produced by a Playwright script against the E2E stack (synthetic data), so they can be
+regenerated after a UI change instead of being edited by hand.

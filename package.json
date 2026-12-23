@@ -17,6 +17,7 @@
     "test:web": "npm test -w web",
     "build:web": "npm run build -w web",
     "test:e2e": "npm run build -w api && npm run build -w web && tsx e2e/prepare.ts && playwright test -c e2e/playwright.config.ts",
+    "docs:screenshots": "npm run build -w api && npm run build -w web && tsx e2e/prepare.ts && playwright test -c e2e/docs/screenshots.config.ts",
     "typecheck": "npm run typecheck --workspaces && tsc -p e2e",
     "bench": "npm run bench -w api"
   },

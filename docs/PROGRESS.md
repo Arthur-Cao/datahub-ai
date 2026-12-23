@@ -4,9 +4,11 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
-**Phase 9c — Continuous integration: in progress.** `.github/workflows/ci.yml` is written and checked locally (YAML
-parses, actions pinned to commit SHAs, Git history free of the real secrets); it has **not run yet** — it needs the
-GitHub repository and an approved push. "CI green" is not claimed until a run on GitHub passes.
+**Phase 9 — Testing, deployment, portfolio: complete except the first CI run.** 9a Docker Compose packaging
+(`1d99e99`), 9b Playwright E2E (`316eade`), 9c CI workflow (`393b89a`, written and checked locally, **not yet run** —
+no GitHub repository yet), 9d portfolio documentation (awaiting commit). Phase 9 acceptance criteria: "app runs via
+Docker Compose" **met** (tested from an empty volume); "docs complete" **met**; "CI green" **not met yet** — it needs the
+repository and an approved push.
 
 **Phase 9b — Browser end-to-end tests: complete** (committed `316eade`). 10 Playwright tests (Chromium) against the
 production build; 3 consecutive green runs; a deliberate masking regression was caught.
@@ -49,7 +51,22 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 9c (2026-12-23, in progress)
+### Phase 9d (2026-12-23, not yet committed)
+- README rewritten for reviewers: screenshots, capability table with Implemented/Simulated/Planned labels and measured
+  numbers linked to their sources, corrected technology stack (PySpark and scikit-learn were listed but never used;
+  search is trigram-indexed, not full-text), updated architecture diagram, layout and documentation index.
+- New `docs/INSTALL_WINDOWS.md` (Docker-only and development paths, troubleshooting from real issues) and
+  `docs/DEMO.md` (five-minute demo script with users and talking points).
+- `docs/ARCHITECTURE.md`: status header updated; 5 new Mermaid diagrams (change-request state machine, assistant
+  sequence with the in-query permission filter, ER diagram, Docker Compose deployment, CI pipeline); stale labels
+  fixed. All 7 diagrams parse with Mermaid 11 (checked in a scratch folder, not a project dependency).
+- `docs/INTERVIEW_PREPARATION.md`: 30-second and 2-minute introductions, system-design walk-through, Q26–Q41 for
+  Phases 5–9, five STAR stories, honest limitations, next steps, ADR list to ADR-037.
+- `npm run docs:screenshots` (`e2e/docs/`) regenerates `docs/images/*.png` (5 images, 57–106 KB, synthetic data only,
+  each reviewed); excluded from `npm run test:e2e`.
+- Checks: 31 relative links, 0 broken; typecheck clean; E2E 10 passed (screenshot script not included).
+
+### Phase 9c (committed `393b89a`, 2026-12-23, not yet run)
 - **[Implemented, not yet run]** `.github/workflows/ci.yml`: job `tests` (pgvector service container; Python 3.14,
   Node.js 24; typecheck → pytest → API → web → audit → E2E, sequential; Playwright report uploaded on failure) and job
   `docker` (Compose stack build + start + smoke test); `permissions: contents: read`; actions pinned to commit SHAs;
@@ -437,7 +454,8 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Phase 9c — create the GitHub repository, approve the push, get the first CI run green; then 9d portfolio docs.
+1. Create the GitHub repository and approve the push; get the first CI run green (fix Linux-specific issues if any)
+   and switch the README badge to the live workflow status.
 2. Phase 8c (optional) — a local LLM (Ollama) that writes answers only from the cited chunks, with the same
    evaluation and leak checks; cross-language handling (after approval).
 3. Optional, any time: re-run the benchmark on an idle machine; run capability checks C1–C10.

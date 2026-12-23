@@ -1,13 +1,14 @@
 # Architecture
 
-> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 7: synthetic data generators,
-> the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator, the publisher, the
-> PostgreSQL schema (migrations), governed definitions, the UC structure sync, reconciliation, the catalog REST API,
-> the React catalog UI, sign-in with role-based permissions, the change-request approval workflow, the publish job
-> queue for approved definitions, behaviour tracking (recently viewed, popular datasets) and batch recommendations
-> (rules + item-item CF, time-split evaluation) are implemented;
-> the only provider is the **[Simulated]** mock. Nothing has been executed against a real Databricks workspace yet
-> (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
+> Status labels: **[Implemented]**, **[Simulated]**, **[Planned]**. After Phase 9: synthetic data generators,
+> the Databricks SQL generator, the `MetadataProvider` interface, the dictionary validator, the PostgreSQL schema
+> (migrations), governed definitions, the UC structure sync, reconciliation, the catalog REST API and React UI, sign-in
+> with role-based permissions, the change-request approval workflow, the publish job queue, behaviour tracking, batch
+> recommendations (rules + item-item CF; semantic stage evaluated, not served), the RAG assistant (permission-filtered
+> pgvector retrieval, extractive answers; mock or local MiniLM embeddings), Docker Compose packaging, Playwright E2E
+> tests and a CI workflow (written, not yet run on GitHub) are implemented. The only Unity Catalog provider is the
+> **[Simulated]** mock and the answerer is a **[Simulated]** extractive mock (no LLM). Nothing has been executed against
+> a real Databricks workspace yet (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
 
 **Two sources of truth, by kind of metadata (ADR-018):**
 
@@ -51,9 +52,9 @@ flowchart LR
 
   FE -->|events · identity from session| API
   API -->|user_activity<br/>recent · popular| PG
-  PG --> REC[Python recommendation batch job<br/>rule + item CF hybrid · semantic planned]
+  PG --> REC[Python recommendation batch job<br/>rule + item CF hybrid · semantic evaluated, not served]
   REC -->|recommendation_results| PG
-  PG --> EMB[Python rag index<br/>chunks · mock embedding · incremental]
+  PG --> EMB[Python rag index<br/>chunks · mock or local MiniLM embedding · incremental]
   EMB -->|metadata_chunks · pgvector HNSW| PG
   API --> RAG[RAG assistant<br/>permission filter in SQL → extractive answer<br/>LLM planned]
   RAG <--> PG
@@ -108,9 +109,28 @@ split a Data Engineer knows from "Databricks jobs write tables, BI tools read th
    whether UC matches the governed definition. A direct edit in Databricks shows as `DRIFTED`; it is never copied
    back into the definitions — the fix is to publish again.
 
+Change-request states (`api/src/workflow/stateMachine.ts`, publishing outcomes from `datahub_ai/publishing/jobs.py`):
+
+```mermaid
+stateDiagram-v2
+  [*] --> DRAFT: requester creates
+  DRAFT --> DRAFT: edit (requester)
+  DRAFT --> PENDING_APPROVAL: submit (requester)
+  DRAFT --> WITHDRAWN: withdraw (requester)
+  PENDING_APPROVAL --> WITHDRAWN: withdraw (requester)
+  PENDING_APPROVAL --> APPROVED: approve (DGO, not the requester)<br/>definition + publish job, one transaction
+  PENDING_APPROVAL --> REJECTED: reject (DGO, comment required)
+  APPROVED --> PUBLISHED: publish-approved job
+  APPROVED --> PUBLISH_FAILED: 5 failed attempts
+  PUBLISH_FAILED --> PUBLISHED: retry by DGO/Admin
+  REJECTED --> [*]
+  WITHDRAWN --> [*]
+  PUBLISHED --> [*]
+```
+
 ### 3.2 Behaviour → recommendations
 Frontend events → API (identity from session) → `user_activity` **[Implemented, 6]** → batch recommendation job →
-`recommendation_results` → API → UI **[Implemented, 7]**; semantic similarity **[Planned, 8]**.
+`recommendation_results` → API → UI **[Implemented, 7]**; semantic similarity **[Implemented, 8b — evaluated, not served]**.
 
 1. The UI sends `POST /api/activity` with `{ actionType, fullName | keyword }` and `keepalive`; failures are ignored.
    Table and column views are sent when the table page loads; a search once its term has been stable for 1.5 s.
@@ -141,7 +161,46 @@ Frontend events → API (identity from session) → `user_activity` **[Implement
    `onnxruntime-node` for questions; shared fixture with a tolerance). The model name is stored per chunk; the API
    refuses (503) to search an index built with a different model (ADR-034).
 
+```mermaid
+sequenceDiagram
+  actor U as User (browser)
+  participant A as Express API
+  participant E as Embedder (mock or ONNX)
+  participant P as PostgreSQL + pgvector
+  U->>A: POST /api/assistant/ask {question} + session cookie
+  A->>P: session lookup → viewer (role → canSeeRestricted)
+  A->>E: embed(question)
+  E-->>A: 384-dim unit vector
+  A->>P: SELECT … WHERE embedding_model = $model<br/>AND (NOT restricted OR $canSeeRestricted)<br/>ORDER BY embedding <=> $vector LIMIT 8 (HNSW, iterative scan)
+  P-->>A: top 8 authorised chunks
+  A->>A: extractive answerer: ANSWER / CLARIFY / NO_ANSWER + citations
+  A->>P: audit ASSISTANT_ASKED (behaviour and citation count — never the question)
+  A-->>U: answer, citations, embedding label
+```
+
 ## 4. Database design
+
+Main tables and relationships (views, run logs and indexes omitted; full list in 4.1–4.9):
+
+```mermaid
+erDiagram
+  uc_schemas ||--o{ uc_tables : contains
+  uc_tables ||--o{ uc_columns : contains
+  table_definitions |o--o| uc_tables : "reconciled by full_name"
+  column_definitions |o--o| uc_columns : "reconciled by full_name"
+  users ||--o{ user_sessions : has
+  users ||--o{ change_requests : requests
+  users |o--o{ change_requests : reviews
+  change_requests ||--o{ approval_history : "state changes"
+  change_requests |o--o{ metadata_publish_jobs : "outbox job"
+  change_requests |o--o{ table_definitions : "last approved change"
+  change_requests |o--o{ column_definitions : "last approved change"
+  users ||--o{ user_activity : generates
+  recommendation_runs ||--o{ recommendation_results : produces
+  users ||--o{ recommendation_results : receives
+  users |o--o{ audit_logs : "actor (NULL = batch job)"
+  metadata_chunks }o--|| uc_tables : "chunk per table or column"
+```
 
 ### 4.1 Implemented in Phase 3 (`db/migrations/001`–`005`)
 
@@ -237,3 +296,39 @@ Tables are created by the migration of the phase that first needs them (no empty
 ## 6. Synthetic data
 
 See [SYNTHETIC_DATA.md](SYNTHETIC_DATA.md).
+
+## 7. Deployment, tests and CI (Phase 9)
+
+Docker Compose (ADR-035): `docker compose up` = PostgreSQL only (development); `--profile app` adds the rest.
+
+```mermaid
+flowchart LR
+  B[Browser] -->|http://127.0.0.1:8080| APP
+  subgraph Compose["docker compose --profile app (all ports on 127.0.0.1)"]
+    PGc[(postgres<br/>pgvector image · named volume)]
+    INIT[init · jobs image<br/>migrate · API role · sample data if empty<br/>sync · rag index] -->|owner login| PGc
+    APP[app · Node image, non-root<br/>API + built UI, same origin] -->|datahub_api login only| PGc
+    JOBS[jobs · on demand<br/>docker compose run --rm jobs …] -->|owner login| PGc
+  end
+  INIT -.->|completed successfully| APP
+  LD[(local_data/<br/>simulated UC)] --- INIT
+  LD --- JOBS
+  M[(models/ read-only<br/>optional MiniLM)] --- APP
+```
+
+Test layers: pytest (Python jobs and the database), Vitest + supertest (API against a real PostgreSQL), Vitest +
+Testing Library (pages with a mocked API), Playwright (10 browser journeys against the production build, ADR-036).
+
+```mermaid
+flowchart LR
+  PUSH[push / pull request] --> T & D
+  subgraph T["job tests (one runner, sequential)"]
+    direction TB
+    S[(pgvector service)] --- T1[typecheck] --> T2[pytest] --> T3[API tests] --> T4[web tests] --> T5[npm audit] --> T6[Playwright E2E]
+  end
+  subgraph D["job docker"]
+    D1[compose build + up --wait] --> D2[smoke: health · deep link · sign-in · 401] --> D3[down -v]
+  end
+```
+
+The CI workflow (ADR-037) is written and checked locally but has not run yet: it needs a GitHub repository.

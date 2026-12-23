@@ -170,6 +170,7 @@ npm run test:web            # component/page tests with a mocked API
 npm run typecheck
 npm run build:web
 npm run test:e2e            # Playwright (once: npx playwright install chromium); own database datahub_e2e
+npm run docs:screenshots    # regenerate docs/images/*.png for the README (E2E stack, synthetic data)
 .\.venv\Scripts\python -m scripts.bench.seed_bench_db   # 50k objects in datahub_bench, then:
 npm run bench
 

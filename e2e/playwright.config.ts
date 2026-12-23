@@ -13,6 +13,7 @@ const { env, e2eDb } = e2eEnv();
 
 export default defineConfig({
   testDir: ".",
+  testIgnore: "docs/**",           // README screenshots: npm run docs:screenshots
   outputDir: resolve(REPO_ROOT, "test-results"),
   // One worker, files in order: the specs share one database and the host has 2 cores.
   workers: 1,

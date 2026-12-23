@@ -29,7 +29,7 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Decision:** run the official `pgvector/pgvector` image with Docker Compose from Phase 3.
 - **Alternatives:** native PostgreSQL installer + manual pgvector build; managed cloud PostgreSQL (cost).
 - **Consequences:** Docker Desktop must be running for database work. This is infrastructure only; the
-  application itself is containerised in Phase 9, after it works locally.
+  application itself is containerised in Phase 9, after it works locally (done in Phase 9a, ADR-035).
 
 ## ADR-005 MetadataProvider abstraction with a mock provider first — Accepted (Phase 0, implemented in Phase 1)
 - **Decision:** publishing and sync depend on an interface; a file-based mock simulates Unity Catalog until
