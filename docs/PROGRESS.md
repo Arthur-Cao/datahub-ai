@@ -4,7 +4,7 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
-**Phase 10a — Two-stage approval: complete, in review (not committed).** **[Implemented; HR data Simulated]** A
+**Phase 10a — Two-stage approval: complete** (committed `4d7f229`). **[Implemented; HR data Simulated]** A
 submitted change request now goes first to the requester's head of department (HOD), then to Data Governance for the
 final approval. The HOD is the nearest department head above the requester in the new `hr_employees` table (recursive
 CTE), stored on the request at submit (`DEPARTMENT_HEAD` / `NEXT_HEAD_UP` for a HOD's own request /

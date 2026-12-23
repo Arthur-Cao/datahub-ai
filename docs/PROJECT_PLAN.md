@@ -141,7 +141,7 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 10a.2 | Migration 016: `hr_employees`, HOD columns and CHECKs on `change_requests`, `PENDING_HOD_APPROVAL` | Done (ADR-040) |
 | 10a.3 | API: HOD resolution at submit (recursive CTE, fail closed), HOD stage in the state machine, `scope=hod`, notifications for both queues | Done |
 | 10a.4 | UI: My approvals tab, approval-stages panel, banner and badge for HODs | Done |
-| 10a.5 | Tests (Python, API, web, E2E three-user journey), docs, review and commit | In review |
+| 10a.5 | Tests (Python, API, web, E2E three-user journey), docs, review and commit | Done — 366 / 216 / 60 / 10 passed (`4d7f229`) |
 | 10b | E-mail to the HOD on submit: outbox table, Python sender (`smtplib`), local SMTP catcher (Mailpit) | Planned |
 
 ## Milestones
