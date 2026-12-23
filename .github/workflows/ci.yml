@@ -51,6 +51,13 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U datahub_app -d datahub"
           --health-interval 5s --health-timeout 3s --health-retries 20
+      # Local mail catcher for the e-mail outbox test (ADR-041); it never delivers mail anywhere.
+      mailpit:
+        image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
+        ports: ["1025:1025", "8025:8025"]
+        options: >-
+          --health-cmd "/mailpit readyz"
+          --health-interval 5s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1          # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0      # v7.1.0
@@ -122,6 +129,8 @@ jobs:
                  http://127.0.0.1:8080/api/auth/login)
           test "$code" = 200
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/search)" = 401
+          curl -fsS http://127.0.0.1:8025/api/v1/info > /dev/null        # local mail catcher (ADR-041)
+          docker compose run --rm jobs emails send
           docker compose --profile app logs init | tail -5
       - name: Logs on failure
         if: failure()

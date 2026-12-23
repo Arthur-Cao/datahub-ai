@@ -80,6 +80,7 @@ flowchart LR
 | Reconciliation **[Implemented]** | SQL views + Python | `catalog_table_entries` / `catalog_column_entries` compare definitions with UC comments | `python -m datahub_ai reconcile` |
 | Sample change requests **[Implemented, Phase 5b]** | Python | `datahub_ai/workflow/`: load the open (DRAFT/PENDING_APPROVAL) sample requests, based on the current definitions; rule-breaking rows are skipped and reported | `python -m datahub_ai change-requests load-sample` |
 | HR hierarchy **[Implemented, Phase 10a; data Simulated]** | Python | `datahub_ai/hr/`: validate and load `hr_employees.csv` (one root, no cycles, known managers), replaced in one transaction, audited; the API resolves each requester's head of department from it (ADR-040) | `python -m datahub_ai hr load` |
+| E-mail sender **[Implemented, Phase 10b; delivery Simulated]** | Python | `datahub_ai/notifications/`: claim queued e-mails (`SKIP LOCKED`), send with `smtplib` to the local Mailpit only, retry with backoff, audit; template without definition text (ADR-041) | `python -m datahub_ai emails send` |
 | User accounts **[Implemented, Phase 5a]** | Python | `datahub_ai/auth/`: scrypt password hashes (ADR-027), load the synthetic users, set passwords (clears lockout, revokes sessions); every change audited | `python -m datahub_ai users load / set-password` |
 | REST API — catalog **[Implemented, Phase 4a]**; auth **[Implemented, Phase 5a]**; workflow **[Implemented, Phase 5b]**; publish queue **[Implemented, Phase 5c]**; activity **[Implemented, Phase 6]**; recommendations **[Implemented, Phase 7]**; assistant **[Implemented, Phase 8a — mock embeddings and answerer: Simulated]** | TypeScript (Express 5, `pg`, zod, helmet, cookie-parser) | `api/`: `POST /api/auth/login`, `/api/auth/logout`, `GET /api/auth/me`; `GET /api/catalog/overview`, `/api/search`, `/api/tables/:fullName`, `/api/sync-runs`; `GET/POST /api/change-requests`, `GET/PATCH /api/change-requests/:id`, `POST …/:id/submit|withdraw|approve|reject`, `GET /api/notifications` (HOD and review queue counts, ADR-039/040), list scopes `mine|hod|review|all`, `GET /api/audit-logs`, `GET /api/publish-jobs`, `POST /api/publish-jobs/:id/retry`; `POST /api/activity`, `GET /api/activity/recent`, `/api/activity/popular`, `GET /api/recommendations`, `POST /api/assistant/ask` (sign-in required); public `GET /api/health`. Workflow state machine and transactions (ADR-029). Server-side sessions (ADR-026), role permissions (ADR-028), viewer from the session with the permission filter in SQL (ADR-024); least-privilege DB role (ADR-023); binds 127.0.0.1 | Node.js service (`npm run dev:api`) |
 | Frontend — catalog **[Implemented, Phase 4b]**; sign-in **[Implemented, Phase 5a]**; change requests and approvals **[Implemented, Phase 5b]**; behaviour tracking **[Implemented, Phase 6]**; recommendations **[Implemented, Phase 7]**; assistant page **[Implemented, Phase 8a]**; upload **[Planned]** | TypeScript (React 19, React Router, TanStack Query, Tailwind 4, Vite 8) | `web/`: login page (safe return path), user menu and sign-out, redirect to login when a session expires; propose-change form, my requests / review queue, request detail with field diff, approve/reject/withdraw and history (5b); publish status on the request and a Publishing page with retry for DGO/Admin (5c); fire-and-forget tracking of searches, table and column views, "Recently viewed" and "Popular datasets" panels on the catalog start page (6); "Recommended for you" with reasons, clicks tracked (7); Assistant page: question, answer, linked sources, "Simulated" label (8a); catalog search with filters and pagination (state in the URL), table detail (approved definition vs UC comment, columns, restricted notes), governance overview (status counts, sync runs, failed-sync warning) | SPA; dev server on 127.0.0.1:5173 proxies `/api` to the API |
@@ -101,7 +102,9 @@ split a Data Engineer knows from "Databricks jobs write tables, BI tools read th
 1. A user proposes a change in the UI **[Implemented, 5b]** (Excel upload into requests **[Planned]**).
 2. The proposal becomes a change request (`DRAFT`). On submit the API looks up the requester's head of department
    (HOD) in `hr_employees` and stores it on the request: `PENDING_HOD_APPROVAL` **[Implemented, 10a; HR data
-   Simulated]**. The HOD approves (→ `PENDING_APPROVAL`) or rejects (ADR-040).
+   Simulated]**. The same transaction queues an e-mail to the HOD in `email_outbox`; `emails send` delivers it to the
+   local mail catcher **[Implemented, 10b; delivery Simulated]** (ADR-041). The HOD approves (→ `PENDING_APPROVAL`) or
+   rejects (ADR-040).
 3. A Data Governance Officer other than the requester and the HOD approves or rejects (row lock, optimistic version check,
    `base_version` staleness check — ADR-029) **[Implemented, 5b]**.
 4. Approval writes the **governed definitions** (master) and a **publish job** in the same transaction (outbox)
@@ -210,6 +213,7 @@ erDiagram
   hr_employees |o--o{ hr_employees : "reports to"
   change_requests ||--o{ approval_history : "state changes"
   change_requests |o--o{ metadata_publish_jobs : "outbox job"
+  change_requests ||--o{ email_outbox : "HOD e-mail"
   change_requests |o--o{ table_definitions : "last approved change"
   change_requests |o--o{ column_definitions : "last approved change"
   users ||--o{ user_activity : generates
@@ -298,7 +302,13 @@ disappearing (it is then `ORPHANED`), and the two sides are written by different
 | `hr_employees` | HR hierarchy snapshot (simulated): employee, optional portal `user_id`, `reports_to`, `is_department_head`. API: SELECT only |
 | `change_requests` (HOD columns) | `hod_user_id`, `hod_routing` (`DEPARTMENT_HEAD`/`NEXT_HEAD_UP`/`TOP_OF_ORGANISATION`), `hod_approved_at`, `hod_comment`; status `PENDING_HOD_APPROVAL`. CHECKs: HOD ≠ requester, final approver ≠ HOD, stage consistency. One open request per object across both pending states; partial index for the HOD queue (ADR-040) |
 
-### 4.11 Planned (later phases)
+### 4.11 Added in Phase 10b (`017`)
+
+| Object | Purpose / key points |
+|---|---|
+| `email_outbox` | Queued e-mails: kind, change request, recipient user id, status (`PENDING`/`SENDING`/`SENT`/`FAILED`/`SKIPPED`), attempts, backoff, lease (`claimed_at`). No address or body stored. One per request and kind. API: SELECT, INSERT only (ADR-041) |
+
+### 4.12 Planned (later phases)
 
 | Table | Purpose |
 |---|---|
@@ -333,6 +343,8 @@ flowchart LR
     INIT[init · jobs image<br/>migrate · API role · sample data if empty<br/>sync · rag index] -->|owner login| PGc
     APP[app · Node image, non-root<br/>API + built UI, same origin] -->|datahub_api login only| PGc
     JOBS[jobs · on demand<br/>docker compose run --rm jobs …] -->|owner login| PGc
+    MAIL[mailpit · local mail catcher<br/>SMTP 1025 · UI 8025 · no relay]
+    JOBS -->|emails send · SMTP| MAIL
   end
   INIT -.->|completed successfully| APP
   LD[(local_data/<br/>simulated UC)] --- INIT
@@ -348,7 +360,7 @@ flowchart LR
   PUSH[push / pull request] --> T & D
   subgraph T["job tests (one runner, sequential)"]
     direction TB
-    S[(pgvector service)] --- T1[typecheck] --> T2[pytest] --> T3[API tests] --> T4[web tests] --> T5[npm audit] --> T6[Playwright E2E]
+    S[(pgvector + Mailpit services)] --- T1[typecheck] --> T2[pytest] --> T3[API tests] --> T4[web tests] --> T5[npm audit] --> T6[Playwright E2E]
   end
   subgraph D["job docker"]
     D1[compose build + up --wait] --> D2[smoke: health · deep link · sign-in · 401] --> D3[down -v]

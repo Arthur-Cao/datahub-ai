@@ -142,7 +142,10 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 10a.3 | API: HOD resolution at submit (recursive CTE, fail closed), HOD stage in the state machine, `scope=hod`, notifications for both queues | Done |
 | 10a.4 | UI: My approvals tab, approval-stages panel, banner and badge for HODs | Done |
 | 10a.5 | Tests (Python, API, web, E2E three-user journey), docs, review and commit | Done — 366 / 216 / 60 / 10 passed (`4d7f229`) |
-| 10b | E-mail to the HOD on submit: outbox table, Python sender (`smtplib`), local SMTP catcher (Mailpit) | Planned |
+| 10b.1 | Migration 017 `email_outbox` (ids only, one per request); queued in the submit transaction | Done (ADR-041) |
+| 10b.2 | `emails send`: `SKIP LOCKED` claim, no lock during SMTP, backoff, lease, fencing, audit; local-only settings | Done |
+| 10b.3 | Mailpit in Docker Compose and CI (pinned, non-root, read-only, 127.0.0.1); e-mail status in the UI | Done |
+| 10b.4 | Tests (Python incl. live Mailpit, API, web), docs, review and commit | In review |
 
 ## Milestones
 

@@ -29,7 +29,8 @@ Labels: **[Implemented]** working and tested · **[Simulated]** works against a 
 | Governed definitions and Unity Catalog publishing | **[Implemented]** on a **[Simulated]** UC | Definitions mastered in PostgreSQL; `COMMENT ON` published by a job queue (outbox, `SKIP LOCKED`, retries, escaped literals) |
 | UC structure sync and reconciliation | **[Implemented]** on a **[Simulated]** UC | Watermark + hash change detection, soft delete, mass-deletion guard; IN_SYNC / PENDING_PUBLISH / DRIFTED / … |
 | Sign-in, roles, approval workflow, audit | **[Implemented]** | Server-side sessions, scrypt, separation of duties (no self-approval, also a DB CHECK), optimistic concurrency (two simultaneous approvals → one 200, one 409), append-only audit; reviewers see how many requests wait for them after sign-in ([ADR-039](docs/DECISIONS.md)) |
-| Two-stage approval: head of department, then Data Governance | **[Implemented]**; HR data **[Simulated]** | The requester's head of department is found in an HR hierarchy table (recursive CTE, snapshotted at submit; fail closed when none), approves first, then a different Data Governance Officer gives the final approval ([ADR-040](docs/DECISIONS.md)); e-mail to the HOD **[Planned]** |
+| Two-stage approval: head of department, then Data Governance | **[Implemented]**; HR data **[Simulated]** | The requester's head of department is found in an HR hierarchy table (recursive CTE, snapshotted at submit; fail closed when none), approves first, then a different Data Governance Officer gives the final approval ([ADR-040](docs/DECISIONS.md)) |
+| E-mail to the head of department | **[Implemented]**, delivery **[Simulated]** (local Mailpit) | Queued in the submit transaction (outbox), sent by a Python job with retries and no lock held during SMTP; the e-mail has a link, never the definition text ([ADR-041](docs/DECISIONS.md)) |
 | Behaviour tracking | **[Implemented]** | Identity from the session only, minimal data, retention purge, popular = ≥ 2 distinct viewers |
 | Recommendations | **[Implemented]** | Rules + item-item CF hybrid with cold start; time-split evaluation: precision@3 0.431 vs 0.354 popular / 0.285 random; semantic stage evaluated, not served |
 | RAG metadata assistant | **[Implemented]** retrieval; **[Simulated]** answerer | Permission filter inside the pgvector query (0 leaks on 60 questions, asserted by tests); citations; optional local MiniLM embeddings via ONNX; extractive answers by default |
@@ -108,6 +109,8 @@ docker compose up -d --wait
 .\.venv\Scripts\python -m datahub_ai db create-api-role
 .\.venv\Scripts\python -m datahub_ai users load sample_data\users.csv   # password: DEMO_USER_PASSWORD in .env
 .\.venv\Scripts\python -m datahub_ai hr load sample_data\hr_employees.csv  # HR hierarchy: who approves as head of department
+docker compose --profile mail up -d --wait                                  # optional: local mail catcher, http://127.0.0.1:8025
+.\.venv\Scripts\python -m datahub_ai emails send                           # deliver queued HOD e-mails to it
 .\.venv\Scripts\python -m datahub_ai change-requests load-sample sample_data\approval_requests.csv   # optional
 .\.venv\Scripts\python -m datahub_ai activity load-sample sample_data\user_activity.csv   # optional: behaviour data
 .\.venv\Scripts\python -m datahub_ai recommendations generate     # optional: "Recommended for you" (needs activity)

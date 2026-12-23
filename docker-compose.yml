@@ -4,6 +4,8 @@
 #   docker compose --profile app up -d --build   # the whole application: init (migrate + sample data) -> app
 #                                                # open http://127.0.0.1:8080 (APP_PORT)
 #   docker compose run --rm jobs <command>       # any `python -m datahub_ai` command, e.g. `jobs reconcile`
+#   docker compose --profile mail up -d --wait   # local mail catcher only (Mailpit): http://127.0.0.1:8025
+#   docker compose run --rm jobs emails send     # deliver queued e-mails to it (ADR-041)
 #   docker compose ps                            # health status
 #   docker compose --profile app down            # stop; data stays in the named volume
 #   docker compose down -v                       # stop AND delete all database data (destructive)
@@ -27,6 +29,11 @@ x-jobs: &jobs
     METADATA_PROVIDER: ${METADATA_PROVIDER:-mock}
     UC_CATALOG_NAME: ${UC_CATALOG_NAME:-ecommerce_dev}
     EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-mock}
+    # E-mail (ADR-041): only the local catcher below; the link in an e-mail points to the app on this machine.
+    SMTP_HOST: mailpit
+    SMTP_PORT: "1025"
+    MAIL_FROM: ${MAIL_FROM:-datahub@example.test}
+    APP_BASE_URL: http://127.0.0.1:${APP_PORT:-8080}
   volumes:
     - ${LOCAL_DATA_DIR:-./local_data}:/app/local_data   # [Simulated] Unity Catalog snapshot + publish logs
     - ./models:/app/models:ro                            # local embedding model (only for EMBEDDING_PROVIDER=local)
@@ -48,6 +55,27 @@ services:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  # Local mail catcher (ADR-041): accepts every message on SMTP port 1025 and shows it at http://127.0.0.1:8025.
+  # It never delivers mail anywhere (no relay is configured). Messages are kept in memory-backed /tmp only.
+  mailpit:
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721   # MIT
+    container_name: ${MAILPIT_CONTAINER_NAME:-datahub-mailpit}
+    profiles: ["mail", "app"]
+    user: "65534:65534"              # nobody: the image would otherwise run as root
+    read_only: true
+    tmpfs: ["/tmp"]
+    environment:
+      MP_MAX_MESSAGES: "500"
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
       interval: 5s
       timeout: 3s
       retries: 12

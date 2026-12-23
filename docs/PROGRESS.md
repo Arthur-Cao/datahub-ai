@@ -4,6 +4,18 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
+**Phase 10b — E-mail to the head of department: complete, in review (not committed).** **[Implemented; delivery
+Simulated]** Submitting a request that goes to a HOD queues an e-mail in `email_outbox` in the same transaction
+(transactional outbox; ids only, no address or text stored). `python -m datahub_ai emails send` (standard-library
+`smtplib`) claims rows with `SKIP LOCKED`, commits the claim before the SMTP call (no lock during network I/O), retries
+4xx/connection errors with backoff (FAILED after 5), skips requests that no longer wait for that HOD, re-claims after a
+10-minute lease (at-least-once) and fences on `claimed_at`. Delivery only to a local Mailpit (`axllent/mailpit:v1.35.1`,
+pinned by digest, MIT; profile `mail`, also with `app`; 127.0.0.1, non-root, read-only); `SMTP_HOST` must be local.
+The e-mail has the request number, object, requester and a link — never the definition or justification. The
+Approval stages panel shows the e-mail status (ADR-041). Checked by hand on the dev stack: API submit → `emails send`
+(host and jobs container) → Mailpit. Tests: Python 399 passed (33 new, incl. a live Mailpit delivery), API 221 passed
+(5 new), web 60 passed, E2E 10 passed; CI gains a Mailpit service.
+
 **Phase 10a — Two-stage approval: complete** (committed `4d7f229`). **[Implemented; HR data Simulated]** A
 submitted change request now goes first to the requester's head of department (HOD), then to Data Governance for the
 final approval. The HOD is the nearest department head above the requester in the new `hr_employees` table (recursive

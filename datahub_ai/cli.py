@@ -13,6 +13,7 @@ Usage (from the repository root):
     python -m datahub_ai users load <users.csv> [--reset-passwords] [--insecure-fast-hash]
     python -m datahub_ai users set-password <username> [--password-stdin]
     python -m datahub_ai hr load <hr_employees.csv> [--json]   # simulated HR feed (HOD hierarchy)
+    python -m datahub_ai emails send [--limit N] [--json]      # queued e-mails -> local mail catcher (Mailpit)
     python -m datahub_ai change-requests load-sample <approval_requests.csv> [--json]
     python -m datahub_ai activity load-sample <user_activity.csv> [--no-shift] [--json]
     python -m datahub_ai activity purge [--older-than-days N] [--dry-run] [--json]
@@ -55,6 +56,7 @@ from datahub_ai.db import (READONLY_GROUP, WORKFLOW_GROUP, DbConfigError, DbSett
                            ensure_api_role, migrate)
 from datahub_ai.definitions import import_definitions, record_rejected_import
 from datahub_ai.hr import load_hr, read_hr_csv
+from datahub_ai.notifications import EmailConfigError, MailSettings, SmtpSender, run_email_jobs
 from datahub_ai.ingestion import ValidationResult, validate_dictionary
 from datahub_ai.metadata import MockMetadataProvider
 from datahub_ai.rag import MOCK_MODEL, EmbeddingConfigError, embedder_from_env, index_metadata
@@ -268,6 +270,25 @@ def cmd_hr_load(args: argparse.Namespace) -> int:
     else:
         print(f"HR hierarchy from {args.file.name}: {report.to_dict()}")
     return 0
+
+
+def cmd_emails_send(args: argparse.Namespace) -> int:
+    try:
+        settings = MailSettings.from_env()
+    except EmailConfigError as e:
+        raise ConfigError(str(e)) from e
+    with connect(_db_settings()) as conn:
+        report = run_email_jobs(conn, SmtpSender(settings), settings, limit=args.limit)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(f"E-mails to the local mail catcher at {settings.smtp_host}:{settings.smtp_port}: "
+              f"{len(report.results)} processed")
+        for r in report.results:
+            print(f"  {r.outcome.value:<16} e-mail {r.email_id} for request #{r.change_request_id} "
+                  f"to {r.recipient_user_id}" + (f"  ({r.error})" if r.error else ""))
+        print(f"  Summary: {report.counts or 'nothing to send'}")
+    return 0 if report.ok else 1
 
 
 def cmd_users_set_password(args: argparse.Namespace) -> int:
@@ -547,6 +568,13 @@ def build_parser() -> argparse.ArgumentParser:
     hl.add_argument("file", type=Path)
     hl.add_argument("--json", action="store_true", help="machine-readable output")
     hl.set_defaults(func=cmd_hr_load)
+
+    em = sub.add_parser("emails", help="e-mail notifications (outbox; local mail catcher only)").add_subparsers(
+        dest="emails_command", required=True)
+    es = em.add_parser("send", help="send queued e-mails to the local mail catcher (Mailpit)")
+    es.add_argument("--limit", type=int, default=100, help="at most this many e-mails (default 100)")
+    es.add_argument("--json", action="store_true", help="machine-readable output")
+    es.set_defaults(func=cmd_emails_send)
 
     cr = sub.add_parser("change-requests", help="governance change requests").add_subparsers(
         dest="change_requests_command", required=True)

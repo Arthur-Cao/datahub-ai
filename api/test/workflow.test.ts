@@ -498,6 +498,38 @@ describe("head-of-department stage (ADR-040)", () => {
   });
 });
 
+describe("e-mail to the head of department (ADR-041)", () => {
+  const DT = "ecommerce_dev.logistics.delivery_tracking";
+  async function emailsFor(requestId: number) {
+    const { rows } = await owner.query<{ kind: string; recipient_user_id: string; status: string }>(
+      "SELECT kind, recipient_user_id, status FROM email_outbox WHERE change_request_id = $1", [requestId]);
+    return rows;
+  }
+
+  it("queues one e-mail for the HOD in the submit transaction, storing ids only", async () => {
+    const draft = await create(business, `${DT}.event_description`, "Free-text description of the tracking event.");
+    expect(await emailsFor(draft.requestId)).toEqual([]);                    // a draft notifies nobody
+    const sub = await act(business, draft.requestId, "submit", { version: draft.version });
+    expect(sub.status).toBe(200);
+    expect(await emailsFor(draft.requestId)).toEqual(
+      [{ kind: "HOD_APPROVAL_REQUESTED", recipient_user_id: "U049", status: "PENDING" }]);
+    const { rows: [cols] } = await owner.query<{ names: string[] }>(
+      "SELECT array_agg(column_name::text) AS names FROM information_schema.columns WHERE table_name = 'email_outbox'");
+    expect(cols!.names.some((n) => /address|email$|body|subject/.test(n))).toBe(false);
+
+    const view = await hods.get("shawn.mckay")!.get(`/api/change-requests/${draft.requestId}`);
+    expect(view.body.hod.email).toEqual({ status: "PENDING", sentAt: null });
+    expect(JSON.stringify(view.body)).not.toMatch(/@/);                       // never an address in the API
+  });
+
+  it("queues nothing when the request skips the HOD stage at the top of the organisation", async () => {
+    const top = await create(hods.get("erin.herrera")!, `${DT}.event_country_code`, "Country of the tracking event.",
+                             { submit: true });
+    expect(top).toMatchObject({ status: "PENDING_APPROVAL", hod: { routing: "TOP_OF_ORGANISATION", email: null } });
+    expect(await emailsFor(top.requestId)).toEqual([]);
+  });
+});
+
 describe("notifications (ADR-039, ADR-040)", () => {
   const IB = "ecommerce_dev.inventory.inventory_balance";
   type Queue = { pending: number; oldestSubmittedAt: string | null };
@@ -579,6 +611,9 @@ describe("audit trail and least privilege", () => {
     "DELETE FROM column_definitions",
     "REFRESH MATERIALIZED VIEW catalog_search",
     "UPDATE users SET email = 'x'",
+    "UPDATE email_outbox SET status = 'SENT'",
+    "DELETE FROM email_outbox",
+    "UPDATE hr_employees SET email = 'x'",
   ])("the API role cannot: %s", async (sql) => {
     await expect(db.query(sql)).rejects.toThrow(/permission denied|must be owner/);
   });

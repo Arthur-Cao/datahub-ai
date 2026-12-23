@@ -696,5 +696,41 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   HOD stage (defeats the purpose); a generic multi-step workflow engine (one extra stage does not need one).
 - **Consequences:** every new submission needs an HR record — `hr load` is part of every seed path (tests, E2E,
   Docker `init`). Requests submitted before migration 016 (and the open sample requests) have no HOD and stay in the
-  governance stage. **E-mail to the HOD is planned (Phase 10b):** an outbox table written in the submit transaction
-  and a Python job sending through a local SMTP catcher; the e-mail will contain a link, never the definition text.
+  governance stage. **E-mail to the HOD followed in Phase 10b** (ADR-041): an outbox row written in the submit
+  transaction and a Python job sending through a local SMTP catcher; the e-mail contains a link, never the definition.
+
+## ADR-041 E-mail to the head of department through a transactional outbox and a local mail catcher — Accepted (Phase 10b)
+
+- **Context:** after ADR-040 a head of department (HOD) learns about a waiting request only when they sign in. The
+  business asked for an e-mail. Sending must not make a submission fail or half-succeed, must not leak governed text,
+  and this project may not use paid or remote services.
+- **Decision:**
+  1. **Transactional outbox** (as ADR-030): the API inserts an `email_outbox` row (`HOD_APPROVAL_REQUESTED`, request id,
+     recipient user id) in the transaction that submits the request. Committed submission ⇔ queued e-mail; the API
+     never talks to a mail server. One e-mail of a kind per request (UNIQUE). No row when the request skips the HOD
+     stage (`TOP_OF_ORGANISATION`). The API may only SELECT/INSERT the table.
+  2. **Sender job** `python -m datahub_ai emails send` (Python, standard-library `smtplib`): claim one due row with
+     `FOR UPDATE SKIP LOCKED`, re-check that the request still waits for this HOD (else `SKIPPED`), read the address
+     from `hr_employees`, mark it `SENDING` with a fresh `claimed_at` and **commit before the SMTP call** — no row lock
+     is held during network I/O. A second short transaction records `SENT`, or `PENDING` with exponential backoff for
+     4xx/connection errors, or `FAILED` after 5 attempts or on a 5xx, only if `claimed_at` is still ours (fencing).
+  3. **At-least-once:** a worker that dies after claiming leaves the row `SENDING`; after a 10-minute lease another run
+     may claim it again. A rare duplicate e-mail is preferred to a lost one; this is documented, not hidden.
+  4. **Data minimisation:** the outbox stores ids only — no address, no subject, no body. The e-mail contains the
+     request number, the object's name, the requester's username and a link; never the proposed definition or the
+     justification (an e-mail cannot be recalled and is outside the RESTRICTED rule; the portal masks by role). Audit
+     records `EMAIL_SENT`/`EMAIL_RETRY_SCHEDULED`/`EMAIL_FAILED`/`EMAIL_SKIPPED` with the recipient's user id only.
+  5. **Local mail catcher only:** Mailpit (`axllent/mailpit:v1.35.1`, pinned by digest, MIT) in Docker Compose (profile
+     `mail`, also started with `app`), ports on 127.0.0.1, run as `nobody` with a read-only filesystem; no relay is
+     configured, so nothing leaves the machine. `SMTP_HOST` must be `127.0.0.1`, `localhost`, `::1` or `mailpit`, or
+     the job refuses to start; there are no SMTP credentials or TLS settings. Header injection is prevented by
+     validating addresses and by `email.message` refusing line breaks in headers.
+  6. **UI:** the Approval stages panel shows the e-mail status ("E-mail queued" / "E-mail sent …"), never the address.
+- **Alternatives:** sending from the API inside the request (a slow or down mail server would block or fail the
+  submission; an e-mail could go out for a rolled-back transaction); sending after commit in the API (lost on a crash,
+  no retry); a message broker (new infrastructure for a few messages); a paid e-mail API (not allowed, and needs a
+  secret); storing the rendered message (keeps personal data and text that may be stale); `aiosmtpd` as a test server
+  (an extra dependency — tests use a fake sender, plus one test against Mailpit when it runs).
+- **Consequences:** e-mails go out when `emails send` runs (by hand, by a scheduler, or `docker compose run --rm jobs
+  emails send`); no long-running worker was added. Delivery to real mailboxes, notifying the requester of decisions,
+  and e-mails for the governance stage are **[Planned]**. CI starts a Mailpit service so the delivery test runs there.

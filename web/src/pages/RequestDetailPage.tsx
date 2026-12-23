@@ -174,6 +174,16 @@ const ROUTING_TEXT: Record<NonNullable<ChangeRequest["hod"]["routing"]>, string>
   TOP_OF_ORGANISATION: "not needed: the requester is at the top of the organisation",
 };
 
+/** Status of the e-mail that asked the HOD to approve (ADR-041); the address is never sent to the browser. */
+function emailText(e: NonNullable<ChangeRequest["hod"]["email"]>): string {
+  switch (e.status) {
+    case "SENT": return `E-mail sent${e.sentAt ? ` ${formatDateTime(e.sentAt)}` : ""}`;
+    case "PENDING": case "SENDING": return "E-mail queued";
+    case "FAILED": return "E-mail could not be sent";
+    case "SKIPPED": return "E-mail not sent (no longer waiting)";
+  }
+}
+
 /** The two approval stages (ADR-040): head of department first, then Data Governance. */
 function ApprovalStages({ r }: { r: ChangeRequest }) {
   const { hod } = r;
@@ -198,6 +208,7 @@ function ApprovalStages({ r }: { r: ChangeRequest }) {
         {hod.routing && <p className="text-xs text-slate-500">{ROUTING_TEXT[hod.routing]}</p>}
         <p className="mt-2 text-sm text-slate-700">{hodState}</p>
         {hod.comment && <p className="mt-1 text-sm text-slate-600">“{hod.comment}”</p>}
+        {hod.email && <p className="mt-2 text-xs text-slate-500">{emailText(hod.email)}</p>}
       </div>
       <div className={step}>
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">2 · Data Governance</p>

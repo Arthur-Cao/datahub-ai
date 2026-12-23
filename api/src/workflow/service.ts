@@ -163,6 +163,13 @@ async function submitLocked(tx: Queryable, r: RequestRow, actor: AuthUser): Prom
   }
   await history(tx, id, r.status, to, actor.userId);
   await audit(tx, "CHANGE_REQUEST_SUBMITTED", actor.userId, entity(id), { fullName: r.full_name, hodUserId, routing });
+  // Transactional outbox (ADR-041): the HOD's e-mail is queued exactly when the submission commits; the Python
+  // `emails send` job delivers it. Only ids are stored -- the address and the text are produced when sending.
+  if (hodUserId) {
+    await tx.query(
+      `INSERT INTO email_outbox (kind, change_request_id, recipient_user_id) VALUES ('HOD_APPROVAL_REQUESTED', $1, $2)`,
+      [id, hodUserId]);
+  }
 }
 
 export interface CreateInput {
@@ -334,6 +341,8 @@ export async function approveRequest(db: Database, actor: AuthUser, id: number, 
 
 // ---------------------------------------------------------------- reads
 
+export type EmailStatus = "PENDING" | "SENDING" | "SENT" | "FAILED" | "SKIPPED";
+
 export interface RequestView {
   requestId: number; objectType: ObjectType; fullName: string; status: RequestStatus; version: number;
   baseVersion: number | null; currentValues: CurrentValues; proposedValues: GovernedValues;
@@ -341,7 +350,9 @@ export interface RequestView {
   reviewer: string | null; reviewComment: string | null; externalRef: string | null; createdAt: Date;
   submittedAt: Date | null; reviewedAt: Date | null; allowedActions: Action[];
   /** The head-of-department stage (ADR-040): who, how they were found, and their decision. */
-  hod: { username: string | null; routing: HodRouting | null; approvedAt: Date | null; comment: string | null };
+  hod: { username: string | null; routing: HodRouting | null; approvedAt: Date | null; comment: string | null;
+         /** The e-mail that asked the HOD to approve (ADR-041): status only, never the address. */
+         email: { status: EmailStatus; sentAt: Date | null } | null };
   /** The latest publish job created by this request's approval, if any (ADR-030). */
   publishJob: { jobId: number; status: string; definitionVersion: number; attempts: number; lastError: string | null;
                 createdAt: Date; finishedAt: Date | null } | null;
@@ -382,13 +393,17 @@ export async function getRequest(db: Queryable, actor: AuthUser, id: number): Pr
     `SELECT job_id::float8 AS "jobId", status, definition_version AS "definitionVersion", attempts,
             last_error AS "lastError", created_at AS "createdAt", finished_at AS "finishedAt"
        FROM metadata_publish_jobs WHERE change_request_id = $1 ORDER BY job_id DESC LIMIT 1`, [id]);
+  const { rows: [email] } = await db.query<{ status: EmailStatus; sentAt: Date | null }>(
+    `SELECT status, CASE WHEN status = 'SENT' THEN finished_at END AS "sentAt"
+       FROM email_outbox WHERE change_request_id = $1 AND kind = 'HOD_APPROVAL_REQUESTED'`, [id]);
   return {
     requestId: Number(r.request_id), objectType: r.object_type, fullName: r.full_name, status: r.status,
     version: r.version, baseVersion: r.base_version, ...mask(r, actor), justification: r.justification,
     requester: r.requester, requesterId: r.requester_id, reviewer: r.reviewer, reviewComment: r.review_comment,
     externalRef: r.external_ref, createdAt: r.created_at, submittedAt: r.submitted_at, reviewedAt: r.reviewed_at,
     allowedActions: allowedActions(state(r), actor),
-    hod: { username: r.hod, routing: r.hod_routing, approvedAt: r.hod_approved_at, comment: r.hod_comment },
+    hod: { username: r.hod, routing: r.hod_routing, approvedAt: r.hod_approved_at, comment: r.hod_comment,
+           email: email ?? null },
     publishJob: job ?? null, history: hist,
   };
 }

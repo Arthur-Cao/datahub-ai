@@ -17,7 +17,8 @@ const pending: ChangeRequest = {
   definitionRestricted: false, justification: "Clearer wording.", requester: "jill.rhodes", requesterId: "U003",
   reviewer: null, reviewComment: null, externalRef: null, createdAt: "2026-12-22T09:00:00Z",
   submittedAt: "2026-12-22T09:05:00Z", reviewedAt: null, allowedActions: ["approve", "reject"], publishJob: null,
-  hod: { username: "shawn.mckay", routing: "DEPARTMENT_HEAD", approvedAt: "2026-12-22T09:20:00Z", comment: "OK for Supply Chain." },
+  hod: { username: "shawn.mckay", routing: "DEPARTMENT_HEAD", approvedAt: "2026-12-22T09:20:00Z", comment: "OK for Supply Chain.",
+         email: { status: "SENT", sentAt: "2026-12-22T09:06:00Z" } },
   history: [{ fromStatus: null, toStatus: "DRAFT", actor: "jill.rhodes", comment: null, occurredAt: "2026-12-22T09:00:00Z" },
             { fromStatus: "DRAFT", toStatus: "PENDING_APPROVAL", actor: "jill.rhodes", comment: null, occurredAt: "2026-12-22T09:05:00Z" }],
 };
@@ -219,12 +220,14 @@ describe("approval stages (ADR-040)", () => {
     expect(stages).toHaveTextContent("the requester's head of department (HR hierarchy)");
     expect(stages).toHaveTextContent("Approved");
     expect(stages).toHaveTextContent("“OK for Supply Chain.”");
+    expect(stages).toHaveTextContent("E-mail sent");
     expect(stages).toHaveTextContent("2 · Data Governance");
     expect(stages).toHaveTextContent("Waiting");
   });
 
   it("lets the head of department approve at the first stage", async () => {
-    const atHod: ChangeRequest = { ...pending, status: "PENDING_HOD_APPROVAL", hod: { ...pending.hod, approvedAt: null, comment: null },
+    const atHod: ChangeRequest = { ...pending, status: "PENDING_HOD_APPROVAL",
+                                   hod: { ...pending.hod, approvedAt: null, comment: null, email: { status: "PENDING", sentAt: null } },
                                    history: pending.history.slice(0, 1) };
     const fetchMock = mockApi({
       "/api/change-requests/7/approve": () => ({ body: { ...atHod, status: "PENDING_APPROVAL", version: 3, allowedActions: [],
@@ -233,13 +236,14 @@ describe("approval stages (ADR-040)", () => {
     });
     renderApp("/requests/7");
     expect(await screen.findByText("Pending HOD approval")).toBeInTheDocument();
+    expect(screen.getByText("E-mail queued")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
     expect(await screen.findByText("Pending governance approval")).toBeInTheDocument();
     expect(callsTo(fetchMock, "/api/change-requests/7/approve")).toHaveLength(1);
   });
 
   it("says when the head-of-department stage was skipped at the top of the organisation", async () => {
-    const top: ChangeRequest = { ...pending, hod: { username: null, routing: "TOP_OF_ORGANISATION", approvedAt: null, comment: null } };
+    const top: ChangeRequest = { ...pending, hod: { username: null, routing: "TOP_OF_ORGANISATION", approvedAt: null, comment: null, email: null } };
     mockApi({ "/api/change-requests/7": () => ({ body: top }) }, { user: reviewer });
     renderApp("/requests/7");
     const stages = await screen.findByRole("region", { name: "Approval stages" });

@@ -108,7 +108,9 @@ export interface ChangeRequest {
   reviewedAt: string | null;
   allowedActions: RequestAction[];
   /** Head-of-department stage (ADR-040): username null when the request skipped it (top of the organisation). */
-  hod: { username: string | null; routing: HodRouting | null; approvedAt: string | null; comment: string | null };
+  hod: { username: string | null; routing: HodRouting | null; approvedAt: string | null; comment: string | null;
+         /** E-mail asking the HOD to approve (ADR-041): status only. */
+         email: { status: EmailStatus; sentAt: string | null } | null };
   publishJob: { jobId: number; status: PublishJobStatus; definitionVersion: number; attempts: number;
                 lastError: string | null; createdAt: string; finishedAt: string | null } | null;
   history: Array<{ fromStatus: RequestStatus | null; toStatus: RequestStatus; actor: string | null;
@@ -132,6 +134,7 @@ export interface RequestSummary {
 export interface RequestList { items: RequestSummary[]; total: number; page: number; pageSize: number }
 
 export type HodRouting = "DEPARTMENT_HEAD" | "NEXT_HEAD_UP" | "TOP_OF_ORGANISATION";
+export type EmailStatus = "PENDING" | "SENDING" | "SENT" | "FAILED" | "SKIPPED";
 export type RequestScope = "mine" | "hod" | "review" | "all";
 
 /**

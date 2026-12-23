@@ -31,6 +31,10 @@ interface a Databricks implementation would use."*
    `erin.herrera`. Note there is no Approve button for the requester.
    *"The head of department comes from the HR hierarchy — the nearest department head above the requester, found with
    a recursive CTE and stored on the request at submit. No HR record or no head: submission is refused."*
+   Optional: `.\.venv\Scripts\python -m datahub_ai emails send` (or `docker compose run --rm jobs emails send`) and
+   open Mailpit at <http://127.0.0.1:8025>: the e-mail to erin.herrera has a link but not the proposed text.
+   *"The e-mail is queued in the submit transaction — a transactional outbox — and sent by a batch job that holds no
+   lock during the SMTP call. Mailpit is a local catcher: nothing leaves the machine."*
 2. As `erin.herrera`: the start page says a request waits for your approval as head of department. **Open my
    approvals**, open it, **Approve** → **Pending governance approval**. *"Only the assigned HOD may approve this
    stage, and the definition does not change yet."*
@@ -59,7 +63,7 @@ interface a Databricks implementation would use."*
 
 ## 4. Engineering (30 s)
 
-Show the repository: `docs/DECISIONS.md` (40 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
+Show the repository: `docs/DECISIONS.md` (41 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
 (pytest, API integration tests, page tests, 10 Playwright journeys) and the CI workflow.
 
 ## If something goes wrong
