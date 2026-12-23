@@ -98,6 +98,9 @@ explain it in technical interviews.
   Local-model tests skip when the files are absent. Choose recommendation weights on a validation window, never the
   hold-out.
 - API test files run in alphabetical order (custom sequencer): `workflow.test.ts` changes definitions and runs last.
+- Browser E2E tests (ADR-036): Playwright + Chromium in `e2e/`, against the compiled API serving the built UI on
+  127.0.0.1:3100 with its own database `POSTGRES_E2E_DB` (rebuilt by `e2e/prepare.ts` before Playwright starts). Locate by
+  role/label; no retries; wait for documented eventual consistency by reloading, never with fixed sleeps.
 - Measure performance claims with `npm run bench` (docs/BENCHMARKS.md); do not state latencies that were not measured.
 - One backend API service (Node.js/Express/TypeScript). Python is used for batch/offline jobs
   (validation, publishing, sync, recommendations, embeddings) that write results to PostgreSQL.
@@ -163,6 +166,7 @@ npm run test:api            # needs the container; reseeds datahub_test via the 
 npm run test:web            # component/page tests with a mocked API
 npm run typecheck
 npm run build:web
+npm run test:e2e            # Playwright (once: npx playwright install chromium); own database datahub_e2e
 .\.venv\Scripts\python -m scripts.bench.seed_bench_db   # 50k objects in datahub_bench, then:
 npm run bench
 

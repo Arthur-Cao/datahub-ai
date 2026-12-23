@@ -128,7 +128,7 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 9a.1 | App image (compiled API serving the built UI, multi-stage, non-root) and jobs image (Python CLI) | Done (ADR-035) |
 | 9a.2 | Compose profiles: idempotent `init`, `app`, `jobs`; least-privilege environment per service | Done |
 | 9a.3 | From-scratch start, re-run, smoke tests in the container, review and commit | Done — see PROGRESS |
-| 9b | Playwright end-to-end tests (Chromium) of the main user journeys | Planned |
+| 9b | Playwright end-to-end tests (Chromium) of the main user journeys against the production build | Done — 10 tests, 3 green runs (ADR-036) |
 | 9c | GitHub Actions CI (Python, API, web, E2E) — needs a GitHub repository and an approved push | Planned |
 | 9d | Windows install guide, diagrams, interview material, README finish | Planned |
 

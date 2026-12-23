@@ -4,11 +4,13 @@ _Last updated: 2026-12-23_
 
 ## Current phase
 
-**Phase 9a — Docker Compose packaging: complete, awaiting commit.** `docker compose --profile app up -d --build --wait`
-starts the whole application from an empty volume (125 s): an idempotent `init` (migrations, API role, mock UC,
-synthetic sample data only into an empty database, sync, RAG index) and the `app` container (compiled API serving the
-built UI on http://127.0.0.1:8080). Phases 9b (Playwright E2E), 9c (GitHub Actions CI) and 9d (portfolio docs) are
-**[Planned]**; the Phase 9 acceptance criteria ("CI green", "docs complete") are not met yet.
+**Phase 9b — Browser end-to-end tests: complete, awaiting commit.** 10 Playwright tests (Chromium) drive the
+production build (compiled API serving the built UI, own database `datahub_e2e`) through sign-in, catalog browsing,
+the RESTRICTED rules, the approval workflow between two users and the assistant; 3 consecutive green runs, and a
+deliberate masking regression was caught. Phases 9c (GitHub Actions CI) and 9d (portfolio docs) are **[Planned]**.
+
+**Phase 9a — Docker Compose packaging: complete** (committed `1d99e99`). `docker compose --profile app up -d --build
+--wait` starts the whole application from an empty volume (125 s).
 
 **Phase 8b — Local embedding model + semantic recommendations: complete** (committed `e3a57e8`). The assistant can now
 use a real sentence-embedding model (**[Implemented]** all-MiniLM-L6-v2 via ONNX Runtime, run locally in the Python
@@ -45,7 +47,21 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
 
 ## Completed
 
-### Phase 9a (2026-12-23, not yet committed)
+### Phase 9b (2026-12-23, not yet committed)
+- New dev dependency `@playwright/test` 1.66.1 (root); Chromium via `npx playwright install chromium` (~1 GB unpacked,
+  outside the repository). `npm audit` 0.
+- **[Implemented]** `e2e/`: `playwright.config.ts` (webServer = `node api/dist/server.js` with `WEB_DIST_DIR`, port
+  3100, one worker, no retries, traces and screenshots on failure), `prepare.ts` (rebuilds `POSTGRES_E2E_DB` through
+  the Python CLI before Playwright starts), helpers, 5 spec files / 10 tests; `npm run test:e2e`; `tsc -p e2e` is part
+  of `npm run typecheck` (ADR-036).
+- Findings while writing them: Playwright starts the webServer before globalSetup (database preparation moved to a
+  separate step); an ambiguous text locator (fixed with the rows' `id`); the approval becomes visible only after the
+  background search refresh (ADR-029) — the test reloads until it appears (≤ 20 s) instead of sleeping.
+- Tests (2026-12-23): E2E **10 passed** in 3 consecutive runs (25–40 s each, ~1.5 min including builds and data
+  set-up); mutation check: masking disabled → permissions test failed → reverted; API **188 passed**; web
+  **49 passed**; typecheck clean (incl. `e2e/`). Python suite not re-run (no Python change).
+
+### Phase 9a (committed `1d99e99`, 2026-12-23)
 - **[Implemented]** `docker/app.Dockerfile`: multi-stage (build API with `tsc` + UI with Vite; runtime with production
   dependencies only, `node api/dist/server.js`), non-root, health check; 450 MB (1.29 GB before skipping the
   onnxruntime-node CUDA download and the macOS/Windows binaries). `docker/jobs.Dockerfile`: Python CLI, non-root, 653 MB.
@@ -374,7 +390,8 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - Search totals above 10,000 are reported as "10,000+" and paging stops at result 10,000 (ADR-025).
 - The search view is refreshed only by sync and definitions import; a manual change to the base tables needs a refresh.
 - The Python and API test suites share `datahub_test` and must not run at the same time.
-- The UI is tested with component/page tests against a mocked API; browser end-to-end tests (Playwright) are Phase 9b.
+- Browser E2E tests cover 10 key journeys in Chromium only (no Firefox/WebKit, no accessibility audit, no visual
+  regression); they run by hand until CI (9c).
 - API response types are duplicated in `web/src/api/types.ts` (no shared package yet).
 - Generated Databricks SQL is verified by parsing (sqlglot), not by execution; capability checks C1–C10 are pending.
 - sqlglot cannot parse `CREATE CATALOG`; that statement is checked textually.
@@ -410,8 +427,7 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Phase 9b — Playwright end-to-end tests (Chromium); then 9c CI (needs a GitHub repository and an approved push)
-   and 9d portfolio docs.
+1. Phase 9c — GitHub Actions CI (needs a GitHub repository and an approved push); then 9d portfolio docs.
 2. Phase 8c (optional) — a local LLM (Ollama) that writes answers only from the cited chunks, with the same
    evaluation and leak checks; cross-language handling (after approval).
 3. Optional, any time: re-run the benchmark on an idle machine; run capability checks C1–C10.

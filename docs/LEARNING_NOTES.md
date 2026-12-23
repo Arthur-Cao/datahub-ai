@@ -475,3 +475,31 @@ database. Same idea as a pipeline that does `CREATE TABLE IF NOT EXISTS` and nev
 Non-root user, ports on 127.0.0.1, secrets only from the environment (never baked into an image layer, where anyone
 with the image could read them), and each service gets only the variables it needs: the web app never sees the
 database owner's password. Image size matters too: skipping unused GPU libraries cut the app image from 1.29 GB to 450 MB.
+
+## Phase 9b
+
+### What an end-to-end test adds
+Unit and component tests check pieces with the neighbours mocked; an E2E test drives a real browser against the real
+API and database, like running the whole pipeline on a staging workspace and checking the output tables. It is slower,
+so it covers a few key journeys, not every rule (those stay in the API tests).
+
+### Test what users get
+The E2E server is the production build (compiled API + built UI on one origin), the same code as the Docker image,
+not the Vite dev server — otherwise a bug in static serving or the CSP would pass the tests and fail in production.
+
+### Locators like a user
+`getByRole("button", { name: "Approve" })` and `getByLabel("Password")` find elements the way a person (or a screen
+reader) does; a test written this way breaks when the page really changes, not when a CSS class is renamed. When text
+is ambiguous, use a stable id the app already has (`tr#col-quantity`).
+
+### Two users, two contexts
+A browser context is a fresh profile with its own cookies. One test can sign in a Business User and a Governance
+Officer side by side and play the whole approval workflow between them.
+
+### Flaky tests: fix the cause, do not retry
+Retries are off. One failure (an approval not yet visible) turned out to be the documented background refresh of the
+search view; the test now reloads until the change appears, like a user, with a time limit — never a fixed `sleep`.
+
+### Prove the test can fail
+After the suite was green, the masking rule was broken on purpose: the permissions test failed, so it really guards
+the rule. Then the change was reverted.

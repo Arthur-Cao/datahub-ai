@@ -16,10 +16,12 @@
     "test:api": "npm test -w api",
     "test:web": "npm test -w web",
     "build:web": "npm run build -w web",
-    "typecheck": "npm run typecheck --workspaces",
+    "test:e2e": "npm run build -w api && npm run build -w web && tsx e2e/prepare.ts && playwright test -c e2e/playwright.config.ts",
+    "typecheck": "npm run typecheck --workspaces && tsc -p e2e",
     "bench": "npm run bench -w api"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "concurrently": "10.1.0"
   }
 }

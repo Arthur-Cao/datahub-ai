@@ -537,3 +537,35 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   interface (TLS and a reverse proxy belong to a real deployment). The images are built locally and not published to a
   registry. With Compose's bake builder, `docker compose build` from Git Bash with a lower-case drive path (`/c/...`)
   fails with "additional privileges requested"; PowerShell (`C:\...`) works.
+
+## ADR-036 Browser end-to-end tests: Playwright (Chromium) against the production build — Accepted (Phase 9b)
+
+- **Context:** the UI tests mock the API and the API tests have no browser, so nothing proved that a real browser,
+  the real API and the real database work together (sign-in cookie, same-origin serving, permission rules on screen).
+- **Decision:**
+  1. **Playwright 1.66.1, Chromium only**, `e2e/` at the repository root, `npm run test:e2e`.
+  2. **System under test = the production build:** the compiled API (`node api/dist/server.js`) serving the built UI
+     (`WEB_DIST_DIR`), the same code path as the Docker image (ADR-035), on 127.0.0.1:3100 — not the Vite dev server,
+     and not the Docker stack (rebuilding images on every change is too slow; CI can add a Compose smoke check).
+  3. **Own database** `POSTGRES_E2E_DB` (default `datahub_e2e`), rebuilt by `e2e/prepare.ts` through the Python CLI
+     (as the API tests do) **before** Playwright starts: Playwright launches its `webServer` before any `globalSetup`,
+     and the API must find the database ready (first attempt failed with "database does not exist").
+  4. **User-level locators** (role, label, visible text); column rows by their stable `id="col-<name>"` anchor (a
+     text filter on "quantity" also matched the `line_amount` row, whose definition mentions quantity).
+  5. **No retries, one worker:** a flaky test must fail loudly; the specs share one database on a 2-core host.
+     Eventual consistency that the product documents (the search view is refreshed after an approval, ADR-029) is
+     tested the way a user experiences it: reload until the change appears (≤ 20 s), not with a fixed sleep.
+  6. **10 tests in 5 files:** sign-in (generic error, deep link through sign-in, sign-out), catalog (search + filter
+     in the URL + table + reload; recently viewed), permissions (RESTRICTED definition hidden from a Business User and
+     shown to a DGO; assistant never names `mobile_number` to a Business User; no Publishing page), workflow (Business
+     User proposes, no self-approval, DGO approves, definition updated, Pending publish), assistant (answer with
+     sources linking to the table, "Simulated" label).
+- **Verification:** 3 consecutive green runs (25–40 s for the tests, ~1.5 min with builds and data set-up); a
+  deliberate regression (the masking expression made to hide nothing) failed the permissions test, then was reverted.
+- **Alternatives:** Cypress (runs inside the browser, weaker multi-user/multi-context support); testing through the
+  Vite dev server (not what users get); all browsers (3× the time and ~2 GB of browsers for little extra risk in a
+  standard React app).
+- **Consequences:** `npx playwright install chromium` downloads the browser once (~1 GB unpacked in
+  `%LOCALAPPDATA%\ms-playwright`, outside the repository). Failure traces and screenshots go to the git-ignored
+  `test-results/` and `playwright-report/`. Do not run the E2E suite at the same time as the Python or API suites
+  (shared CPU; the data set-up uses the same Python jobs).

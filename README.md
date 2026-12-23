@@ -23,7 +23,7 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 | 6 | User behaviour tracking | Complete — tracking API, recently viewed, popular datasets, sample activity, retention purge |
 | 7 | Recommendation engine | Complete — rules + item-item CF hybrid, cold start, time-split evaluation ([EVALUATION.md](docs/EVALUATION.md)); semantic stage planned (Phase 8b) |
 | 8 | Generative AI metadata assistant (RAG) | Complete — permission-filtered pgvector retrieval, citations, evaluation on 60 questions with 0 leaks (8a); optional local embedding model all-MiniLM-L6-v2 in Python and Node.js, semantic recommendation stage evaluated (8b). The default embedding and the answerer are Simulated mocks; a local LLM is optional future work |
-| 9 | Testing, CI/CD, packaging, portfolio material | In progress — Docker Compose packaging done (9a); browser E2E tests, CI and portfolio docs planned (9b–9d) |
+| 9 | Testing, CI/CD, packaging, portfolio material | In progress — Docker Compose packaging (9a) and Playwright browser E2E tests (9b) done; CI and portfolio docs planned (9c–9d) |
 
 Details: [docs/PROGRESS.md](docs/PROGRESS.md). Labels used throughout the docs:
 **Implemented** (working and tested), **Simulated** (works against a local mock, e.g. the mock Unity Catalog),
@@ -124,6 +124,8 @@ npm run dev                                   # open http://127.0.0.1:5173 and s
 .\.venv\Scripts\python -m pytest
 npm run test:api
 npm run test:web
+npx playwright install chromium               # once: browser for the end-to-end tests (~1 GB unpacked)
+npm run test:e2e                              # builds, prepares datahub_e2e, runs 10 Chromium tests
 ```
 
 Changes made in the UI are approved by a Data Governance Officer and then published by `publish-approved` (run it
