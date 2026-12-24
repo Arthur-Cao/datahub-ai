@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import type { ChangeRequest, CurrentUser } from "../api/types";
+import type { ChangeRequest, CurrentUser, DecisionItem, Decisions } from "../api/types";
 import { businessUser, mockApi, renderApp, tableFixture } from "../test/utils";
 import { parseTarget } from "./ProposePage";
 
@@ -207,6 +207,59 @@ describe("notifications (ADR-039, ADR-040)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(screen.queryByLabelText(/waiting for your approval/)).toBeNull());
     expect(callsTo(fetchMock, "/api/notifications").length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("decision notifications (ADR-042)", () => {
+  const queues = { hodQueue: { pending: 0, oldestSubmittedAt: null }, reviewQueue: null };
+  const decided: DecisionItem[] = [
+    { requestId: 12, objectType: "COLUMN", fullName: "ecommerce_dev.sales.customer_order.order_id", outcome: "REJECTED",
+      stage: "HOD", decidedAt: "2026-12-23T10:00:00.123456Z" },
+    { requestId: 9, objectType: "TABLE", fullName: "ecommerce_dev.sales.customer_order", outcome: "APPROVED",
+      stage: "GOVERNANCE", decidedAt: "2026-12-22T15:30:00.000001Z" },
+  ];
+
+  it("lists decisions on my requests on the start page and dismisses them up to the newest one shown", async () => {
+    let decisions: Decisions = { unseen: 2, latestDecidedAt: decided[0]!.decidedAt, items: decided };
+    const fetchMock = mockApi({
+      "/api/notifications": () => ({ body: { ...queues, decisions } }),
+      "/api/notifications/decisions/seen": () => {
+        decisions = { unseen: 0, latestDecidedAt: null, items: [] };
+        return { body: decisions };
+      },
+    });
+    renderApp("/");
+    const banner = await screen.findByRole("region", { name: "Decisions on your change requests" });
+    expect(banner).toHaveTextContent("2 of your change requests were decided");
+    const lines = within(banner).getAllByRole("listitem");
+    expect(lines[0]).toHaveTextContent(/Rejected\s*Request #12.*by your head of department/);
+    expect(lines[1]).toHaveTextContent(/Approved\s*Request #9.*by Data Governance/);
+    expect(within(banner).getByRole("link", { name: "Request #12" })).toHaveAttribute("href", "/requests/12");
+    expect(screen.queryByLabelText(/waiting for your approval/)).toBeNull();          // the badge counts only queues
+
+    await userEvent.click(within(banner).getByRole("button", { name: "Dismiss" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Decisions on your change requests" })).toBeNull());
+    const [[, init]] = callsTo(fetchMock, "/api/notifications/decisions/seen") as [[unknown, RequestInit]];
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ upTo: "2026-12-23T10:00:00.123456Z" });   // exactly as received
+  });
+
+  it("points to My requests when there are more decisions than shown", async () => {
+    mockApi({ "/api/notifications": () => ({ body: { ...queues,
+      decisions: { unseen: 7, latestDecidedAt: decided[0]!.decidedAt, items: decided } } }) });
+    renderApp("/");
+    const banner = await screen.findByRole("region", { name: "Decisions on your change requests" });
+    expect(banner).toHaveTextContent("and 5 more");
+    expect(within(banner).getByRole("link", { name: "see My requests" })).toHaveAttribute("href", "/requests?scope=mine");
+  });
+
+  it("shows nothing when every decision has been dismissed", async () => {
+    const fetchMock = mockApi({ "/api/notifications": () => ({ body: { ...queues,
+      decisions: { unseen: 0, latestDecidedAt: null, items: [] } } }) });
+    renderApp("/");
+    await waitFor(() => expect(callsTo(fetchMock, "/api/notifications")).toHaveLength(1));
+    expect(await screen.findByRole("heading", { name: "Find data you can trust" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Decisions on your change requests" })).toBeNull();
   });
 });
 

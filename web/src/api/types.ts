@@ -138,13 +138,21 @@ export type EmailStatus = "PENDING" | "SENDING" | "SENT" | "FAILED" | "SKIPPED";
 export type RequestScope = "mine" | "hod" | "review" | "all";
 
 /**
- * GET /api/notifications (ADR-039, ADR-040), derived from the queues: hodQueue for everyone (requests waiting for
- * me as head of department), reviewQueue for Data Governance Officers only (null otherwise).
+ * GET /api/notifications (ADR-039, ADR-040, ADR-042), derived from change_requests: hodQueue for everyone (requests
+ * waiting for me as head of department), reviewQueue for Data Governance Officers only (null otherwise), decisions on
+ * my own requests that I have not dismissed yet.
  */
 export interface QueueCount { pending: number; oldestSubmittedAt: string | null }
+export interface DecisionItem {
+  requestId: number; objectType: ObjectType; fullName: string; outcome: "APPROVED" | "REJECTED";
+  stage: "HOD" | "GOVERNANCE"; decidedAt: string;
+}
+/** At most 5 items, newest first; `unseen` counts all of them. latestDecidedAt is echoed back to dismiss them. */
+export interface Decisions { unseen: number; latestDecidedAt: string | null; items: DecisionItem[] }
 export interface Notifications {
   hodQueue: QueueCount;
   reviewQueue: QueueCount | null;
+  decisions: Decisions;
 }
 
 /** Publish jobs (mirrors api/src/publishing/routes.ts). */

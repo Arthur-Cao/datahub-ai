@@ -99,6 +99,9 @@ explain it in technical interviews.
   hold-out.
 - Notifications (ADR-039): derived from `change_requests` on each `GET /api/notifications` (session only, no
   parameters), never stored; a reviewer's own requests are not counted; the UI polls (60 s, focus, after approve/reject).
+- Decision notifications (ADR-042): also derived; only the read cursor `users.decisions_seen_at` is stored, moved by
+  `POST /api/notifications/decisions/seen` `{ upTo }` (session user only; forward only, never past now). Dismiss up to
+  the displayed `latestDecidedAt` (microseconds), never `now()`. No comment or definition text in notifications.
 - Two-stage approval (ADR-040): the HOD is the nearest `is_department_head` above the requester in `hr_employees`
   (recursive CTE), stored on the request at submit; no HR record / no head / no active account → 409, never a guess.
   Only the assigned HOD approves stage 1; the final DGO must differ from requester and HOD (API + CHECK). Load HR after

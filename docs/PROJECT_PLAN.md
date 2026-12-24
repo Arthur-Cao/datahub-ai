@@ -14,7 +14,7 @@ Each phase ends with a completion report and requires explicit approval before t
 | **7** Recommendations | Personalisation | Rule-based; item/user CF with cold start; semantic; time-based held-out evaluation | 6 (+8 embeddings for semantic stage) | Precision@K/Recall@K reported on held-out data; permissions respected (tested) |
 | **8** Generative AI | RAG assistant | Chunking; embeddings (local/mock); pgvector; permission-aware retrieval; LLM (mock first); citations; evaluation on dataset F | 3, 5 | Retrieval recall@k and answer behaviour measured on 60 questions; restricted questions never leak (tested) |
 | **9** Testing, deployment, portfolio | Production-quality finish | Playwright E2E; GitHub Actions; Dockerfiles; Windows install guide; diagrams; interview material | all | CI green; app runs via Docker Compose; docs complete |
-| **10** Two-stage approval | HOD sign-off before governance | 10a: HR hierarchy table and loader; HOD resolved at submit; HOD stage, My approvals, notifications; 10b: e-mail to the HOD (outbox + local SMTP catcher) | 5, 9 | HOD found from HR (fail closed, tested); only the assigned HOD approves stage 1 and a different DGO the final stage (tested, also DB CHECKs); e-mails contain no definition text |
+| **10** Two-stage approval | HOD sign-off before governance | 10a: HR hierarchy table and loader; HOD resolved at submit; HOD stage, My approvals, notifications; 10b: e-mail to the HOD (outbox + local SMTP catcher); 10c: decisions shown to the requester | 5, 9 | HOD found from HR (fail closed, tested); only the assigned HOD approves stage 1 and a different DGO the final stage (tested, also DB CHECKs); e-mails contain no definition text |
 
 ## Phase 0 task list
 
@@ -146,6 +146,9 @@ Split into 5a (sign-in, roles), 5b (workflow) and 5c (publishing), each with a d
 | 10b.2 | `emails send`: `SKIP LOCKED` claim, no lock during SMTP, backoff, lease, fencing, audit; local-only settings | Done |
 | 10b.3 | Mailpit in Docker Compose and CI (pinned, non-root, read-only, 127.0.0.1); e-mail status in the UI | Done |
 | 10b.4 | Tests (Python incl. live Mailpit, API, web), docs, review and commit | Done — 399 / 221 / 60 / 10 passed (`3738bc4`) |
+| 10c.1 | Migration 018: read cursor `users.decisions_seen_at`, column-level grant | Done (ADR-042) |
+| 10c.2 | API: `decisions` in `GET /api/notifications`, `POST /api/notifications/decisions/seen` | Done |
+| 10c.3 | UI: decisions panel on the start page with Dismiss; tests (API, web, E2E), docs, review and commit | In review |
 
 ## Milestones
 

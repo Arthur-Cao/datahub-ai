@@ -451,7 +451,8 @@ export async function listRequests(db: Queryable, actor: AuthUser,
  * Notifications are derived, not stored (ADR-039): what the signed-in user can act on right now.
  *   hodQueue    -- requests waiting for this user as head of department (ADR-040); any role, 0 when none;
  *   reviewQueue -- for a Data Governance Officer, requests at the governance stage they may decide: not their own,
- *                  and not those they approved as HOD. Other roles: null, so every page can call this without a 403.
+ *                  and not those they approved as HOD. Other roles: null, so every page can call this without a 403;
+ *   decisions   -- decisions on the user's own requests not dismissed yet (ADR-042); any role.
  */
 export async function getNotifications(db: Queryable, actor: AuthUser) {
   type Queue = { pending: number; oldestSubmittedAt: Date | null };
@@ -459,12 +460,68 @@ export async function getNotifications(db: Queryable, actor: AuthUser) {
     `SELECT count(*)::int AS pending, min(submitted_at) AS "oldestSubmittedAt"
        FROM change_requests WHERE status = 'PENDING_HOD_APPROVAL' AND hod_user_id = $1`, [actor.userId]);
   const hodQueue = { pending: hod?.pending ?? 0, oldestSubmittedAt: hod?.oldestSubmittedAt ?? null };
-  if (!can(actor.role, "change-request:review")) return { hodQueue, reviewQueue: null };
+  const decisions = await getDecisions(db, actor);
+  if (!can(actor.role, "change-request:review")) return { hodQueue, decisions, reviewQueue: null };
   const { rows: [r] } = await db.query<Queue>(
     `SELECT count(*)::int AS pending, min(submitted_at) AS "oldestSubmittedAt"
        FROM change_requests
       WHERE status = 'PENDING_APPROVAL' AND requester_id <> $1 AND hod_user_id IS DISTINCT FROM $1`, [actor.userId]);
-  return { hodQueue, reviewQueue: { pending: r?.pending ?? 0, oldestSubmittedAt: r?.oldestSubmittedAt ?? null } };
+  return { hodQueue, decisions,
+           reviewQueue: { pending: r?.pending ?? 0, oldestSubmittedAt: r?.oldestSubmittedAt ?? null } };
+}
+
+export interface DecisionItem {
+  requestId: number; objectType: ObjectType; fullName: string; outcome: "APPROVED" | "REJECTED";
+  stage: "HOD" | "GOVERNANCE"; decidedAt: string;
+}
+export interface Decisions { unseen: number; latestDecidedAt: string | null; items: DecisionItem[] }
+
+/** Timestamps as ISO-8601 with microseconds: the client echoes latestDecidedAt back, and a millisecond Date would
+ *  round it down, so the newest decision would never count as seen. */
+const ISO_US = `'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'`;
+const iso = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', ${ISO_US})`;
+const MAX_DECISION_ITEMS = 5;
+
+/**
+ * Decisions on the signed-in user's own requests that they have not dismissed yet (ADR-042): any request decided
+ * (approved -- also once it is publishing or published -- or rejected, by the HOD or by Data Governance) after the
+ * user's read cursor users.decisions_seen_at. Derived on every call like the queues; one statement, so the count, the
+ * newest timestamp and the items come from the same snapshot. No comment and no definition text: the request page
+ * shows those to whoever may read them.
+ */
+async function getDecisions(db: Queryable, actor: AuthUser): Promise<Decisions> {
+  const { rows: [d] } = await db.query<Decisions>(
+    `WITH unseen AS (
+       SELECT r.request_id, r.object_type, r.full_name, r.reviewed_at,
+              CASE WHEN r.status = 'REJECTED' THEN 'REJECTED' ELSE 'APPROVED' END AS outcome,
+              CASE WHEN r.status = 'REJECTED' AND r.reviewer_id = r.hod_user_id AND r.hod_approved_at IS NULL
+                   THEN 'HOD' ELSE 'GOVERNANCE' END AS stage
+         FROM change_requests r JOIN users u ON u.user_id = r.requester_id
+        WHERE r.requester_id = $1
+          AND r.status IN ('APPROVED', 'REJECTED', 'PUBLISHING', 'PUBLISHED', 'PUBLISH_FAILED')
+          AND r.reviewed_at > coalesce(u.decisions_seen_at, '-infinity'::timestamptz))
+     SELECT (SELECT count(*)::int FROM unseen) AS unseen,
+            (SELECT ${iso("max(reviewed_at)")} FROM unseen) AS "latestDecidedAt",
+            (SELECT coalesce(json_agg(json_build_object(
+                      'requestId', request_id, 'objectType', object_type, 'fullName', full_name, 'outcome', outcome,
+                      'stage', stage, 'decidedAt', ${iso("reviewed_at")}) ORDER BY reviewed_at DESC, request_id DESC),
+                    '[]'::json)
+               FROM (SELECT * FROM unseen ORDER BY reviewed_at DESC, request_id DESC LIMIT ${MAX_DECISION_ITEMS}) top
+            ) AS items`, [actor.userId]);
+  return d ?? { unseen: 0, latestDecidedAt: null, items: [] };
+}
+
+/**
+ * Dismiss the decisions shown up to `upTo` (the latestDecidedAt the client displayed): the cursor moves forward only,
+ * and never past now(). Using the displayed timestamp, not now(), keeps a decision that arrives between display and
+ * click unseen. Only the signed-in user's own cursor can change: the user comes from the session.
+ */
+export async function markDecisionsSeen(db: Queryable, actor: AuthUser, upTo: string): Promise<Decisions> {
+  await db.query(
+    `UPDATE users SET decisions_seen_at = GREATEST(coalesce(decisions_seen_at, '-infinity'::timestamptz),
+                                                   LEAST($2::timestamptz, now()))
+      WHERE user_id = $1`, [actor.userId, upTo]);
+  return getDecisions(db, actor);
 }
 
 export async function listAudit(db: Queryable, p: { entityType?: string; entityId?: string; action?: string; limit: number }) {

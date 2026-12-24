@@ -660,8 +660,8 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   server-sent events (a long-lived connection and new infrastructure for a signal that changes in minutes); e-mail
   (an outside service; out of scope).
 - **Consequences:** the count always matches the review queue; no schema change, no new grant, no new dependency. A
-  DGO learns about a new request within a minute while the app is open, at once after signing in. Not covered: telling
-  a requester that their request was approved or rejected (same mechanism, planned), and notifying users who are not
+  DGO learns about a new request within a minute while the app is open, at once after signing in. Telling a requester
+  that their request was approved or rejected followed in Phase 10c (ADR-042); not covered: notifying users who are not
   signed in.
 
 ## ADR-040 Two-stage approval: head of department, then Data Governance — Accepted (Phase 10a)
@@ -736,5 +736,36 @@ Format: context → decision → alternatives → consequences. Status: Accepted
   secret); storing the rendered message (keeps personal data and text that may be stale); `aiosmtpd` as a test server
   (an extra dependency — tests use a fake sender, plus one test against Mailpit when it runs).
 - **Consequences:** e-mails go out when `emails send` runs (by hand, by a scheduler, or `docker compose run --rm jobs
-  emails send`); no long-running worker was added. Delivery to real mailboxes, notifying the requester of decisions,
-  and e-mails for the governance stage are **[Planned]**. CI starts a Mailpit service so the delivery test runs there.
+  emails send`); no long-running worker was added. Delivery to real mailboxes, e-mailing the requester about decisions
+  (shown in the app since Phase 10c, ADR-042) and e-mails for the governance stage are **[Planned]**. CI starts a
+  Mailpit service so the delivery test runs there.
+
+## ADR-042 Decision notifications for the requester: derived, with a stored read cursor — Accepted (Phase 10c)
+
+- **Context:** reviewers are told what waits for them (ADR-039, ADR-040), but a requester learns that their request was
+  approved or rejected only by opening **Requests → My requests**. Unlike a queue, "your request was decided" does not
+  go away by itself once acted on: it has to disappear when the user has read it, so the system must know what was read.
+- **Decision:**
+  1. **Still derived.** `GET /api/notifications` adds `decisions: { unseen, latestDecidedAt, items }`: the user's own
+     requests decided (approved — also once publishing or published — or rejected, by the HOD or by Data Governance)
+     after the user's read cursor. One statement, so count, newest time and items come from one snapshot; at most five
+     items, newest first: request id, object, outcome, stage, time. No comment and no definition text.
+  2. **Only a read cursor is stored**: `users.decisions_seen_at` (migration 018), like a consumer offset or the sync
+     watermark — how far the user has read, not copies of the messages. `POST /api/notifications/decisions/seen`
+     (strict body `{ upTo }`, no user field) sets it to `GREATEST(cursor, LEAST(upTo, now()))`: forward only, never in
+     the future. The API gets column-level `SELECT, UPDATE (decisions_seen_at)` on `users`, nothing more.
+  3. **Dismiss what was shown, not "everything until now".** The client sends back the `latestDecidedAt` it displayed,
+     so a decision that arrives between display and click stays unseen. Timestamps are sent with microseconds: a
+     millisecond JavaScript `Date` would round the newest decision down and it would never count as seen.
+  4. **UI:** a panel on the start page (outcome, request link, object, by whom, when) with **Dismiss**; picked up by the
+     existing 60 s polling. The navigation badge keeps counting only what waits for the user's approval.
+- **Alternatives:** a `notifications` table with one row per event and a read flag (an INSERT in every approval
+  transaction, INSERT/UPDATE/DELETE grants and retention, and copies that can drift from `change_requests`); a time
+  window such as "decided in the last 7 days" (no state, but the panel could not be dismissed); `now()` as the cursor
+  on dismiss (drops a decision committed while the user was reading); a cursor column on `change_requests` (the API
+  would need UPDATE on the request table for a UI concern); e-mail to the requester (the ADR-041 outbox would fit, but
+  in-app first).
+- **Consequences:** no table, one nullable column and one grant. The count always matches `change_requests`. A decision
+  committed with an earlier `reviewed_at` than one already shown (two decisions on the same user's requests committing
+  out of order within moments) could be dismissed unseen — the same late-arrival problem as a watermark, accepted
+  here. Not covered: e-mail to the requester, the intermediate "HOD approved" step, users who are not signed in.

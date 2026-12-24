@@ -43,6 +43,18 @@ test("a Business User proposes a change, the HOD and then the DGO approve it, th
   await expect(dgo.getByText("Approved").first()).toBeVisible();
   await expect(dgo.getByLabel(/waiting for your approval/)).toHaveCount(0);  // re-read right after the approval
 
+  // The requester is told on the start page (ADR-042) until they dismiss it; dismissing survives a reload.
+  await page.goto("/");
+  const decided = page.getByRole("region", { name: "Decisions on your change requests" });
+  await expect(decided).toContainText("Approved");
+  await expect(decided).toContainText("by Data Governance");
+  await expect(decided.getByRole("link", { name: `Request ${requestLink.name}` })).toHaveAttribute("href", requestUrl);
+  await decided.getByRole("button", { name: "Dismiss" }).click();
+  await expect(decided).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Find data you can trust" })).toBeVisible();
+  await expect(decided).toHaveCount(0);
+
   // The table page reads the search view, refreshed in the background after an approval (ADR-029: not inside the
   // approval transaction), so the change appears within moments, not instantly -- reload like a user would.
   await page.goto(TABLE);

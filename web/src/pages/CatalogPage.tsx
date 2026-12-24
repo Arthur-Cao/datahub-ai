@@ -9,7 +9,7 @@ import {
 import { ActivityPanels } from "../components/ActivityPanels";
 import { SensitivityBadge, StatusBadge, statusLabel } from "../components/Badges";
 import { ErrorMessage, Loading, RestrictedNote } from "../components/Feedback";
-import { ReviewQueueBanner } from "../components/Notifications";
+import { DecisionBanner, ReviewQueueBanner } from "../components/Notifications";
 import { formatTotal, Pagination } from "../components/Pagination";
 import { useDebouncedValue } from "../hooks";
 import { useTrack } from "../tracking";
@@ -91,6 +91,7 @@ export function CatalogPage() {
       ) : <Hero onSearch={() => searchBox.current?.focus()} />}
 
       <ReviewQueueBanner />
+      <DecisionBanner />
 
       <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
         <label className="block">

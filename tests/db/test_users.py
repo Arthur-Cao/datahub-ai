@@ -98,4 +98,5 @@ def test_workflow_group_has_only_narrow_grants(db):
     writable = {c for (c,) in db.execute(
         "SELECT column_name FROM information_schema.column_privileges "
         "WHERE grantee = %s AND table_name = 'users' AND privilege_type = 'UPDATE'", (WORKFLOW_GROUP,)).fetchall()}
-    assert writable == {"failed_login_count", "locked_until", "last_login_at"}
+    assert writable == {"failed_login_count", "locked_until", "last_login_at",
+                        "decisions_seen_at"}                         # read cursor of decision notifications (018)

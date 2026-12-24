@@ -63,7 +63,7 @@ interface a Databricks implementation would use."*
 
 ## 4. Engineering (30 s)
 
-Show the repository: `docs/DECISIONS.md` (41 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
+Show the repository: `docs/DECISIONS.md` (42 ADRs with alternatives), `docs/BENCHMARKS.md`, the test pyramid
 (pytest, API integration tests, page tests, 10 Playwright journeys) and the CI workflow.
 
 ## If something goes wrong

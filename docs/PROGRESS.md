@@ -4,6 +4,18 @@ _Last updated: 2026-12-24_
 
 ## Current phase
 
+**Phase 10c — Decision notifications for the requester: complete, in review** (not committed yet). **[Implemented]** A
+requester now sees on the start page which of their change requests were decided — approved or rejected, by the HOD
+or by Data Governance — with a link to each request, until they press **Dismiss**. Still derived from
+`change_requests` on every `GET /api/notifications` (new `decisions` field: count, newest time, up to five items; no
+comment or definition text); only a read cursor is stored, `users.decisions_seen_at` (migration 018, column-level
+`SELECT, UPDATE` for the API). `POST /api/notifications/decisions/seen` takes `{ upTo }` only — the newest decision
+the client displayed, in microseconds — and moves the cursor forward only, never past now, so a decision arriving
+while the user reads stays unseen (ADR-042). The navigation badge still counts only requests waiting for the user's
+approval. Tests: Python 398 passed, 1 skipped (Mailpit stopped; the migration-count assertion moved to 18), API 226
+passed (5 new), web 63 passed (3 new), E2E 10 passed (the approval journey now checks the requester's panel, Dismiss
+and reload).
+
 **First CI run on GitHub: green** (2026-12-24, repository `Arthur-Cao/datahub-ai`, public). **[Implemented]** The first
 run ([51502721103](https://github.com/Arthur-Cao/datahub-ai/actions/runs/51502721103)) failed one Python test: `test_committed_sample_data_is_up_to_date` found the 14 `.xlsx`
 files in `sample_data/` different on Linux. Two causes, both invisible on Windows, where the generator was always
@@ -536,4 +548,3 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
    check; cross-language support needs a translated evaluation set first.
 2. Optional, any time: re-run the benchmark on an idle machine (the 2026-12-23 re-run on a busy host met NFR1 in every
    scenario, see BENCHMARKS.md); run capability checks C1–C10.
-3. Optional: notify a requester when their request is approved or rejected (same derived mechanism as ADR-039).

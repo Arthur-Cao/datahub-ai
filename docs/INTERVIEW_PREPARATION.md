@@ -26,8 +26,8 @@ local provider behind the interface a Databricks implementation would use.
 4. **Intelligence.** Recommendations (rules + item-item collaborative filtering, evaluated on a time-based hold-out)
    and a RAG assistant whose permission filter is inside the pgvector query — 0 restricted leaks on 60 test questions.
    I measured a real embedding model against the mock and reported honestly that it did not win overall.
-5. **Engineering.** 41 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+ Python
-   tests, ~200 API integration tests, page tests, 10 Playwright journeys, Docker images and green CI on GitHub.
+5. **Engineering.** 42 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+
+   Python tests, ~200 API integration tests, page tests, 10 Playwright journeys, Docker images and green CI on GitHub.
 6. **What is not real yet.** Unity Catalog is simulated; the LLM summary is opt-in and measured as unreliable on weak
    matches.
 
@@ -425,7 +425,7 @@ and the write-up says exactly what was decided when.
   differences of a few points are noise.
 - HTTPS, a reverse proxy and secret management belong to a real deployment.
 - The HR hierarchy is synthetic; e-mails go only to a local mail catcher, `emails send` is run by hand, and a rare
-  duplicate e-mail is possible (at-least-once). Requesters are not yet told about the outcome.
+  duplicate e-mail is possible (at-least-once). Requesters see decisions in the app only, not by e-mail.
 - Single-region, single-instance design; the search view refresh is global and would need incremental maintenance for
   very large catalogs.
 
@@ -447,7 +447,7 @@ search serving view (ADR-022), read-only API role (ADR-023), permission filterin
 performance (ADR-025), server-side sessions (ADR-026), scrypt (ADR-027), roles and separation of duties (ADR-028),
 workflow transactions (ADR-029), publish outbox (ADR-030), behaviour tracking (ADR-031), recommendations (ADR-032),
 RAG assistant (ADR-033), local embedding model (ADR-034), Docker packaging (ADR-035), E2E tests (ADR-036), CI (ADR-037), local LLM (ADR-038), derived review notifications (ADR-039), two-stage
-approval (ADR-040), e-mail outbox (ADR-041).
+approval (ADR-040), e-mail outbox (ADR-041), decision notifications with a read cursor (ADR-042).
 
 ## Engineering challenges and lessons learned
 - *Hidden non-determinism:* `.xlsx` files contain timestamps — reproducibility must be tested by hash, not assumed.

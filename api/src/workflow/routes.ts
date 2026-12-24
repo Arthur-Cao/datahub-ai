@@ -1,5 +1,6 @@
 /**
- * /api/change-requests and /api/audit-logs (Phase 5b), /api/notifications (review queue count, ADR-039).
+ * /api/change-requests and /api/audit-logs (Phase 5b), /api/notifications (review queue count, ADR-039;
+ * decisions on the user's own requests and their dismissal, ADR-042).
  * All routes need a session; the actor is always the
  * signed-in user (currentUser), never an ID from the request. State-changing routes take the request `version` the
  * client last saw (optimistic concurrency) and answer 409 if it is out of date.
@@ -11,8 +12,8 @@ import type { Database } from "../db.js";
 import { REQUEST_STATUSES } from "./stateMachine.js";
 import type { SearchRefresher } from "./searchRefresher.js";
 import {
-  approveRequest, createRequest, editRequest, getNotifications, getRequest, listAudit, listRequests, rejectRequest,
-  submitRequest, withdrawRequest,
+  approveRequest, createRequest, editRequest, getNotifications, getRequest, listAudit, listRequests,
+  markDecisionsSeen, rejectRequest, submitRequest, withdrawRequest,
 } from "./service.js";
 
 const IDENT = "[a-z_][a-z0-9_]*";
@@ -35,6 +36,7 @@ const editBody = z.object({ version: z.number().int().min(1), proposed: z.unknow
                             justification: comment.nullable().optional() }).strict();
 const approveBody = z.object({ version: z.number().int().min(1), comment: comment.optional() }).strict();
 const rejectBody = z.object({ version: z.number().int().min(1), comment: comment.min(1, "a reason is required") }).strict();
+const seenBody = z.object({ upTo: z.iso.datetime() }).strict();
 const idParam = z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
 
 const listQuery = z.object({
@@ -107,6 +109,12 @@ export function workflowRouter(db: Database, refresher: SearchRefresher): Router
   r.get("/notifications", async (req, res) => {
     z.object({}).strict().parse(req.query);
     res.json(await getNotifications(db, currentUser(res)));
+  });
+
+  // Dismiss the decisions shown (ADR-042). Strict body: only the newest timestamp displayed, never a user.
+  r.post("/notifications/decisions/seen", requireJson, async (req, res) => {
+    const { upTo } = seenBody.parse(req.body);
+    res.json(await markDecisionsSeen(db, currentUser(res), upTo));
   });
 
   r.get("/audit-logs", requirePermission("audit:read"), async (req, res) => {

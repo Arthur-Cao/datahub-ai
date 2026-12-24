@@ -1,5 +1,5 @@
 import type {
-  ActivityEvent, AssistantAnswer, AssistantSummary, ChangeRequest, CurrentUser, Notifications, ObjectType, Overview, PopularList,
+  ActivityEvent, AssistantAnswer, AssistantSummary, ChangeRequest, CurrentUser, Decisions, Notifications, ObjectType, Overview, PopularList,
   PublishJobList, PublishJobStatus,
   RecentTable, RecommendationList, RequestList, RequestScope, RequestStatus, SearchParams, SearchResult, SyncRun, TableDetail,
 } from "./types";
@@ -63,6 +63,9 @@ export const api = {
                   body: { version: number; comment?: string }) =>
     request<ChangeRequest>("POST", `/api/change-requests/${id}/${action}`, { body }),
   notifications: () => get<Notifications>("/api/notifications"),
+  /** Dismiss the decisions shown, up to the newest one displayed (ADR-042). */
+  decisionsSeen: (upTo: string) =>
+    request<Decisions>("POST", "/api/notifications/decisions/seen", { body: { upTo } }),
 
   publishJobs: (p: { status?: PublishJobStatus; page?: number }) => get<PublishJobList>("/api/publish-jobs", { ...p }),
   retryPublishJob: (id: number) =>

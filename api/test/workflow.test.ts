@@ -577,11 +577,96 @@ describe("notifications (ADR-039, ADR-040)", () => {
 
   it("gives other roles no review queue but a HOD count, takes no parameters and needs a session", async () => {
     for (const agent of [business, engineer, admin]) {
-      expect(await queues(agent)).toEqual({ reviewQueue: null, hodQueue: { pending: 0, oldestSubmittedAt: null } });
+      expect(await queues(agent)).toMatchObject({ reviewQueue: null, hodQueue: { pending: 0, oldestSubmittedAt: null } });
     }
     expect((await governance.get("/api/notifications").query({ userId: "someone-else" })).status).toBe(400);
     expect((await business.get("/api/notifications").query({ role: "DATA_GOVERNANCE_OFFICER" })).status).toBe(400);
     expect((await request(app).get("/api/notifications")).status).toBe(401);
+  });
+});
+
+describe("decision notifications for the requester (ADR-042)", () => {
+  const IB = "ecommerce_dev.inventory.inventory_balance";
+  type Item = { requestId: number; objectType: string; fullName: string; outcome: string; stage: string; decidedAt: string };
+  type Decisions = { unseen: number; latestDecidedAt: string | null; items: Item[] };
+  const decisions = async (agent: Agent) => {
+    const res = await agent.get("/api/notifications");
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    return res.body.decisions as Decisions;
+  };
+  const seen = (agent: Agent, body: Record<string, unknown>) => agent.post("/api/notifications/decisions/seen").send(body);
+  const dismissAll = async (agent: Agent) => {
+    const d = await decisions(agent);
+    if (d.latestDecidedAt) expect((await seen(agent, { upTo: d.latestDecidedAt })).status).toBe(200);
+    expect((await decisions(agent)).unseen).toBe(0);
+  };
+
+  it("tells the requester about approvals and rejections at both stages until they dismiss them", async () => {
+    await dismissAll(business);
+    const shawn = hods.get("shawn.mckay")!;
+
+    const a = await toGovernance(business, `${IB}.on_hand_quantity`, "Units physically in the warehouse.");
+    expect((await decisions(business)).unseen).toBe(0);              // HOD approval alone is not a decision
+    expect((await act(governance, a.requestId, "approve", { version: a.version })).status).toBe(200);
+    const b = await create(business, `${IB}.reserved_quantity`, "Units held for open orders.", { submit: true });
+    expect((await act(shawn, b.requestId, "reject", { version: b.version, comment: "Say which orders." })).status).toBe(200);
+
+    const d = await decisions(business);
+    expect(d.unseen).toBe(2);
+    expect(d.items.map((i) => [i.requestId, i.outcome, i.stage])).toEqual([
+      [b.requestId, "REJECTED", "HOD"], [a.requestId, "APPROVED", "GOVERNANCE"]]);   // newest first
+    expect(d.items[0]).toMatchObject({ objectType: "COLUMN", fullName: `${IB}.reserved_quantity` });
+    expect(Object.keys(d.items[0]!).sort()).toEqual(["decidedAt", "fullName", "objectType", "outcome", "requestId", "stage"]);
+    expect(JSON.stringify(d)).not.toContain("Say which orders.");    // no comment, no definition text
+    expect(d.latestDecidedAt).toBe(d.items[0]!.decidedAt);
+    expect(d.latestDecidedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$/);   // microseconds survive the round trip
+
+    for (const other of [business2, governance, shawn]) {            // nobody else is told about them
+      expect((await decisions(other)).items.map((i) => i.requestId)).not.toContain(a.requestId);
+    }
+
+    const res = await seen(business, { upTo: d.latestDecidedAt });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ unseen: 0, latestDecidedAt: null, items: [] });
+    expect((await decisions(business)).unseen).toBe(0);
+  });
+
+  it("moves the cursor forward only and never past now", async () => {
+    await dismissAll(business);
+    expect((await seen(business, { upTo: "2000-01-01T00:00:00Z" })).status).toBe(200);   // backwards: ignored
+    expect((await decisions(business)).unseen).toBe(0);
+    expect((await seen(business, { upTo: "2999-01-01T00:00:00Z" })).status).toBe(200);   // future: capped at now
+    const r = await create(business, `${IB}.available_quantity`, "On hand minus reserved units.", { submit: true });
+    const shawn = hods.get("shawn.mckay")!;
+    expect((await act(shawn, r.requestId, "reject", { version: r.version, comment: "Duplicate." })).status).toBe(200);
+    expect((await decisions(business)).items.map((i) => i.requestId)).toEqual([r.requestId]);
+    await dismissAll(business);
+  });
+
+  it("keeps a decision that arrives after the one displayed", async () => {
+    await dismissAll(business);
+    const shawn = hods.get("shawn.mckay")!;
+    const first = await create(business, `${IB}.last_stock_count_date`, "Date of the last physical count.", { submit: true });
+    expect((await act(shawn, first.requestId, "reject", { version: first.version, comment: "Which count?" })).status).toBe(200);
+    const shown = await decisions(business);                         // the user sees one decision ...
+    const late = await create(business, `${IB}.inventory_value`, "Value of the stock at cost.", { submit: true });
+    expect((await act(shawn, late.requestId, "reject", { version: late.version, comment: "Which cost?" })).status).toBe(200);
+    const after = await seen(business, { upTo: shown.latestDecidedAt });   // ... and dismisses what was shown
+    expect(after.body.items.map((i: Item) => i.requestId)).toEqual([late.requestId]);
+    await dismissAll(business);
+  });
+
+  it("takes only the displayed timestamp from the client and needs a session", async () => {
+    const upTo = new Date().toISOString();
+    for (const body of [{}, { upTo, userId: "U001" }, { upTo: "yesterday" }, { upTo: 1 }]) {
+      expect((await seen(business, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect((await request(app).post("/api/notifications/decisions/seen").send({ upTo })).status).toBe(401);
+  });
+
+  it("lets the API role change only the read cursor on users", async () => {
+    await expect(db.query("UPDATE users SET decisions_seen_at = now() WHERE user_id = 'U001'")).resolves.toBeDefined();
+    await expect(db.query("UPDATE users SET role = 'ADMIN'")).rejects.toThrow(/permission denied/);
   });
 });
 
