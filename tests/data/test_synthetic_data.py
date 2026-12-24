@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import zipfile
 from itertools import combinations
 from pathlib import Path
 
@@ -30,9 +31,27 @@ DATA_TYPE_PATTERN = re.compile(
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
+def content_hash(path: Path) -> str:
+    """SHA-256 of a file's content.
+
+    An .xlsx is a zip archive, and the deflated bytes depend on the zlib build (CPython 3.14 on Windows ships
+    zlib-ng, Linux uses system zlib), so identical workbooks can differ byte for byte between machines. For
+    .xlsx files hash each entry's name, timestamp and decompressed bytes instead: any change to the data, a
+    sheet or the document properties still changes the hash, the compressor does not.
+    """
+    if path.suffix != ".xlsx":
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with zipfile.ZipFile(path) as archive:
+        for info in archive.infolist():
+            digest.update(f"{info.filename}\0{info.date_time}\0".encode("utf-8"))
+            digest.update(archive.read(info.filename))
+    return digest.hexdigest()
+
+
 def file_hashes(root: Path) -> dict[str, str]:
     return {
-        p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+        p.relative_to(root).as_posix(): content_hash(p)
         for p in sorted(root.rglob("*")) if p.is_file()
     }
 

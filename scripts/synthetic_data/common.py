@@ -4,7 +4,11 @@ Reproducibility rule: the same seed must produce byte-identical files. Two thing
 normally break this and are handled here:
   * "now" -- every generator uses the fixed REFERENCE_TIME instead of the clock;
   * .xlsx files -- an .xlsx is a zip archive whose entries and docProps carry the
-    current time, so the archive is rewritten with fixed timestamps.
+    current time, so the archive is rewritten with fixed timestamps and the line
+    breaks in its XML entries are normalised to LF (openpyxl writes CRLF on Windows).
+The deflated bytes of an .xlsx still depend on the zlib build (zlib-ng in CPython 3.14
+on Windows, system zlib on Linux), so .xlsx files are byte-identical only on the same
+build; tests compare their decompressed entries (tests/data/test_synthetic_data.py).
 """
 
 from __future__ import annotations
@@ -140,6 +144,10 @@ def _rewrite_zip_deterministically(data: bytes, path: Path) -> None:
                 for tag in ("dcterms:created", "dcterms:modified"):
                     text = re.sub(rf"(<{tag}[^>]*>)[^<]*(</{tag}>)", rf"\g<1>{_FIXED_DOC_TIME}\g<2>", text)
                 content = text.encode("utf-8")
+            if info.filename.endswith(".xml"):
+                # openpyxl on Windows writes a line break inside a cell value as CRLF, on Linux as LF. XML parsers
+                # read both as LF (XML 1.0 end-of-line handling), so normalising changes no value, only the bytes.
+                content = content.replace(b"\r\n", b"\n")
             entry = zipfile.ZipInfo(info.filename, date_time=_FIXED_ZIP_TIME)
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.external_attr = 0o644 << 16
