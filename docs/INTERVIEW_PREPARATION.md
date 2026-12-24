@@ -297,7 +297,11 @@ fails (ADR-036).
 One job runs every suite sequentially against a PostgreSQL service container (the suites share databases); a second
 builds the Docker stack and smoke-tests it. Actions are pinned to commit SHAs, the token is read-only, and the
 passwords are throwaway test values — no secrets needed. Before publishing I scanned the whole Git history for the real
-`.env` values (ADR-037).
+`.env` values (ADR-037). The first run on GitHub failed, and that was CI doing its job: the committed `.xlsx` sample
+data was byte-identical only on Windows. An `.xlsx` is a zip, CPython 3.14 on Windows deflates with zlib-ng and Linux
+with zlib, and openpyxl writes a line break inside a cell as CRLF on Windows. Locally the generator was only ever
+compared with itself, so nobody could see it. The staleness test now compares decompressed content and the generator
+normalises CRLF to LF; CI has been green since 2026-12-24.
 
 ## Phase 8c questions (local LLM)
 
