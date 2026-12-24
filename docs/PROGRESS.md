@@ -1,8 +1,20 @@
 # Progress
 
-_Last updated: 2026-12-23_
+_Last updated: 2026-12-24_
 
 ## Current phase
+
+**First CI run on GitHub: green** (2026-12-24, repository `Arthur-Cao/datahub-ai`, public). **[Implemented]** The first
+run ([51502721103](https://github.com/Arthur-Cao/datahub-ai/actions/runs/51502721103)) failed one Python test: `test_committed_sample_data_is_up_to_date` found the 14 `.xlsx`
+files in `sample_data/` different on Linux. Two causes, both invisible on Windows, where the generator was always
+compared with itself: deflate output depends on the zlib build (CPython 3.14 on Windows ships zlib-ng, Linux uses
+zlib), and openpyxl writes a line break inside a cell as CRLF on Windows. Fix (`8233385`): the test hashes the
+decompressed entries of an `.xlsx`, and the generator normalises CRLF to LF in its XML entries (no value changes;
+only `valid_special_characters.xlsx` was regenerated); checked by regenerating in the Linux jobs image (20 of 20 files
+match by content). Second run ([51527023219](https://github.com/Arthur-Cao/datahub-ai/actions/runs/51527023219)): both jobs green — tests job 3 min 05 s (typecheck;
+Python 395 passed, 4 skipped; API 218 passed, 3 skipped; web 60 passed; audit 0 vulnerabilities; E2E 10 passed),
+Docker Compose job 1 min 29 s. The skips need the local embedding model, which CI does not download. Phase 9
+acceptance criterion "CI green" is now met.
 
 **Phase 10b — E-mail to the head of department: complete** (committed `3738bc4`). **[Implemented; delivery
 Simulated]** Submitting a request that goes to a HOD queues an e-mail in `email_outbox` in the same transaction
@@ -48,11 +60,10 @@ questions): 34 accepted, 8 fell back, 0 timeouts, **0 leaks**, p50 11.9 s on CPU
 unsupported** — so it stays optional and is shown above the quotes, never instead of them (ADR-038). Cross-language:
 documented only.
 
-**Phase 9 — Testing, deployment, portfolio: complete except the first CI run.** 9a Docker Compose packaging
-(`1d99e99`), 9b Playwright E2E (`316eade`), 9c CI workflow (`393b89a`, written and checked locally, **not yet run** —
-no GitHub repository yet), 9d portfolio documentation (`fbffd4b`). Phase 9 acceptance criteria: "app runs via
-Docker Compose" **met** (tested from an empty volume); "docs complete" **met**; "CI green" **not met yet** — it needs the
-repository and an approved push.
+**Phase 9 — Testing, deployment, portfolio: complete.** 9a Docker Compose packaging (`1d99e99`), 9b Playwright E2E
+(`316eade`), 9c CI workflow (`393b89a`; first green run on GitHub on 2026-12-24 after the fix `8233385`), 9d portfolio
+documentation (`fbffd4b`). Phase 9 acceptance criteria: "app runs via Docker Compose" **met** (tested from an empty
+volume); "docs complete" **met**; "CI green" **met** (2026-12-24).
 
 **Phase 9b — Browser end-to-end tests: complete** (committed `316eade`). 10 Playwright tests (Chromium) against the
 production build; 3 consecutive green runs; a deliberate masking regression was caught.
@@ -126,13 +137,17 @@ comment kept, the request timeline shows PUBLISHED / PUBLISH_FAILED).
   each reviewed); excluded from `npm run test:e2e`.
 - Checks: 31 relative links, 0 broken; typecheck clean; E2E 10 passed (screenshot script not included).
 
-### Phase 9c (committed `393b89a`, 2026-12-23, not yet run)
-- **[Implemented, not yet run]** `.github/workflows/ci.yml`: job `tests` (pgvector service container; Python 3.14,
+### Phase 9c (committed `393b89a`, 2026-12-23; first green run 2026-12-24)
+- **[Implemented]** `.github/workflows/ci.yml`: job `tests` (pgvector service container; Python 3.14,
   Node.js 24; typecheck → pytest → API → web → audit → E2E, sequential; Playwright report uploaded on failure) and job
   `docker` (Compose stack build + start + smoke test); `permissions: contents: read`; actions pinned to commit SHAs;
   throwaway CI passwords, no GitHub Secrets (ADR-037).
 - Local checks: YAML parsed in a throwaway container (2 jobs, 13 + 6 steps, every action SHA-pinned); full-history scan
   for the three `.env` values: 0 hits in 16 commits and their messages, `.env` never committed.
+- First runs on GitHub (2026-12-24): before the push the whole history (30 commits, 677 blobs) was scanned again for
+  the real `.env` values and token patterns — 0 hits (one placeholder, `JWT_SECRET=change-me-…`, from the old
+  `.env.example`). Run 1 failed on the `.xlsx` sample data (zlib build, CRLF in openpyxl); fixed in `8233385`; run 2
+  green (see Current phase). New commits use the GitHub noreply e-mail address.
 
 ### Phase 9b (committed `316eade`, 2026-12-23)
 - New dev dependency `@playwright/test` 1.66.1 (root); Chromium via `npx playwright install chromium` (~1 GB unpacked,
@@ -438,7 +453,7 @@ Architecture change agreed at the start of Phase 3 (ADR-018): **governed definit
 | Docker 29.8.2 / Compose v5.6.0 | Installed; Docker Desktop started manually when needed |
 | Java 17 | Installed (needed for local PySpark) |
 | PostgreSQL 17.12 + pgvector 1.0.0 | Docker container `datahub-postgres` (ADR-004, ADR-021); not installed natively |
-| GitHub CLI | Not installed (optional) |
+| GitHub CLI | Not installed (optional); repository `Arthur-Cao/datahub-ai` created through the REST API |
 | Databricks Free Edition | Not yet checked (docs/DATABRICKS_CAPABILITIES.md) |
 
 Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs will be slow (ADR-006).
@@ -478,7 +493,7 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 - The search view is refreshed only by sync and definitions import; a manual change to the base tables needs a refresh.
 - The Python and API test suites share `datahub_test` and must not run at the same time.
 - Browser E2E tests cover 10 key journeys in Chromium only (no Firefox/WebKit, no accessibility audit, no visual
-  regression); they run by hand until CI (9c).
+  regression); they run locally and in CI on every push.
 - API response types are duplicated in `web/src/api/types.ts` (no shared package yet).
 - Generated Databricks SQL is verified by parsing (sqlglot), not by execution; capability checks C1–C10 are pending.
 - sqlglot cannot parse `CREATE CATALOG`; that statement is checked textually.
@@ -517,10 +532,8 @@ Hardware: 16 GB RAM, Intel i7-7600U (2 cores), ~46 GB free disk — local LLMs w
 
 ## Next steps
 
-1. Create the GitHub repository and approve the push; get the first CI run green (fix Linux-specific issues if any)
-   and switch the README badge to the live workflow status.
-2. Optional LLM follow-ups: gate generation on retrieval confidence (threshold on dev), sentence-level entailment
+1. Optional LLM follow-ups: gate generation on retrieval confidence (threshold on dev), sentence-level entailment
    check; cross-language support needs a translated evaluation set first.
-3. Optional, any time: re-run the benchmark on an idle machine (the 2026-12-23 re-run on a busy host met NFR1 in every
+2. Optional, any time: re-run the benchmark on an idle machine (the 2026-12-23 re-run on a busy host met NFR1 in every
    scenario, see BENCHMARKS.md); run capability checks C1–C10.
-4. Optional: notify a requester when their request is approved or rejected (same derived mechanism as ADR-039).
+3. Optional: notify a requester when their request is approved or rejected (same derived mechanism as ADR-039).

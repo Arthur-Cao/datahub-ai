@@ -595,6 +595,10 @@ Format: context → decision → alternatives → consequences. Status: Accepted
 - **Consequences:** CI needs a GitHub repository; it is free for public repositories and fits the free minutes of a
   private one (~2,000 min/month). The workflow cannot be fully tested before it runs on GitHub; the first runs may
   need Linux-specific fixes. Pinned SHAs must be updated deliberately (e.g. with Dependabot later).
+- **Outcome (2026-12-24):** the first run caught exactly such a fix: the committed `.xlsx` sample data was
+  byte-identical only on Windows (zlib-ng vs zlib deflate output; openpyxl writes CRLF inside cells on Windows). The
+  staleness test now compares decompressed entries and the generator normalises CRLF to LF (`8233385`). The second
+  run was green: both jobs passed, the tests job in about 3 minutes.
 
 ## ADR-038 Optional local LLM (Ollama) under the answer-only-from-citations contract — Accepted (Phase 8c)
 

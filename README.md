@@ -10,7 +10,7 @@ recommendations and a Retrieval-Augmented Generation (RAG) assistant that answer
 > **Disclaimer:** all data, users, business definitions and scenarios are fictional and synthetically
 > generated. This project uses no confidential or proprietary information.
 
-![CI](https://img.shields.io/badge/CI-workflow%20ready%2C%20not%20yet%20run-lightgrey)
+[![CI](https://github.com/Arthur-Cao/datahub-ai/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Arthur-Cao/datahub-ai/actions/workflows/ci.yml)
 
 | | |
 |---|---|
@@ -34,7 +34,7 @@ Labels: **[Implemented]** working and tested · **[Simulated]** works against a 
 | Behaviour tracking | **[Implemented]** | Identity from the session only, minimal data, retention purge, popular = ≥ 2 distinct viewers |
 | Recommendations | **[Implemented]** | Rules + item-item CF hybrid with cold start; time-split evaluation: precision@3 0.431 vs 0.354 popular / 0.285 random; semantic stage evaluated, not served |
 | RAG metadata assistant | **[Implemented]** retrieval; **[Simulated]** answerer | Permission filter inside the pgvector query (0 leaks on 60 questions, asserted by tests); citations; optional local MiniLM embeddings via ONNX; extractive answers by default |
-| Packaging, E2E tests, CI | **[Implemented]**; CI **not yet run** | Docker Compose (non-root images, loopback only), 10 Playwright journeys, GitHub Actions workflow ready (needs a repository) |
+| Packaging, E2E tests, CI | **[Implemented]** | Docker Compose (non-root images, loopback only), 10 Playwright journeys, GitHub Actions running every suite plus a Compose smoke test on each push (green since 2026-12-24) |
 | Optional local LLM summary (Ollama, qwen2.5 1.5B) | **[Implemented, opt-in]** | On request only; output validated (citations, names from cited sources), fails closed to the extractive answer; 0 leaks, but 13 of 34 accepted answers were unsupported on manual review ([ADR-038](docs/DECISIONS.md)) |
 | Real Databricks provider, Excel upload in the UI | **[Planned]** | The `MetadataProvider` interface is ready for a Databricks implementation |
 

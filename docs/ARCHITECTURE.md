@@ -6,7 +6,7 @@
 > with role-based permissions, the change-request approval workflow, the publish job queue, behaviour tracking, batch
 > recommendations (rules + item-item CF; semantic stage evaluated, not served), the RAG assistant (permission-filtered
 > pgvector retrieval, extractive answers; mock or local MiniLM embeddings), Docker Compose packaging, Playwright E2E
-> tests and a CI workflow (written, not yet run on GitHub) are implemented. The only Unity Catalog provider is the
+> tests and a CI workflow (green on GitHub since 2026-12-24) are implemented. The only Unity Catalog provider is the
 > **[Simulated]** mock and the default answerer is a **[Simulated]** extractive mock; an optional local LLM (Ollama) can
 > rewrite an answer on request, under a validated citation contract (Phase 8c, ADR-038). Nothing has been executed against
 > a real Databricks workspace yet (see [DATABRICKS_CAPABILITIES.md](DATABRICKS_CAPABILITIES.md)).
@@ -367,4 +367,4 @@ flowchart LR
   end
 ```
 
-The CI workflow (ADR-037) is written and checked locally but has not run yet: it needs a GitHub repository.
+The CI workflow (ADR-037) runs on every push to `main` on GitHub; it has been green since 2026-12-24.

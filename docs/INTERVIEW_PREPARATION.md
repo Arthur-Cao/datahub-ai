@@ -27,9 +27,9 @@ local provider behind the interface a Databricks implementation would use.
    and a RAG assistant whose permission filter is inside the pgvector query — 0 restricted leaks on 60 test questions.
    I measured a real embedding model against the mock and reported honestly that it did not win overall.
 5. **Engineering.** 41 ADRs with alternatives, measured performance (search p95 54–64 ms at 50,000 objects), 350+ Python
-   tests, ~200 API integration tests, page tests, 10 Playwright journeys, Docker images and a CI workflow.
+   tests, ~200 API integration tests, page tests, 10 Playwright journeys, Docker images and green CI on GitHub.
 6. **What is not real yet.** Unity Catalog is simulated; the LLM summary is opt-in and measured as unreliable on weak
-   matches; CI has not run on GitHub yet.
+   matches.
 
 ## System design walk-through (whiteboard order)
 
@@ -419,7 +419,7 @@ and the write-up says exactly what was decided when.
 - The default assistant is extractive; the optional local LLM makes confident unsupported claims on weak matches
   (13 of 34 accepted answers on manual review). Evaluation sets are small and synthetic (60 questions, 48 users), so
   differences of a few points are noise.
-- CI is written but has not run on GitHub; HTTPS, a reverse proxy and secret management belong to a real deployment.
+- HTTPS, a reverse proxy and secret management belong to a real deployment.
 - The HR hierarchy is synthetic; e-mails go only to a local mail catcher, `emails send` is run by hand, and a rare
   duplicate e-mail is possible (at-least-once). Requesters are not yet told about the outcome.
 - Single-region, single-instance design; the search view refresh is global and would need incremental maintenance for

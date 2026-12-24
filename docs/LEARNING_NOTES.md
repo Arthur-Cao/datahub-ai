@@ -31,7 +31,9 @@ but in code. A test immediately found a real bug: late-night sessions produced e
 
 ### Git line endings on Windows
 Windows uses CRLF, Linux/macOS use LF. `.gitattributes` with `eol=lf` stores generated data with LF everywhere so
-hashes are identical on every OS (important for CI on Linux later).
+hashes are identical on every OS (important for CI on Linux later). The first CI run showed that this is not enough
+for `.xlsx`: a workbook is a zip, its deflated bytes depend on the zlib build, and openpyxl writes CRLF inside cells on
+Windows — so the staleness test compares decompressed entries and the generator normalises CRLF in the XML.
 
 ## Phase 1
 
